@@ -20,6 +20,7 @@ class PlaceLookupTests(SimpleTestCase):
         self.assertEqual(find_place("Denver, Colorado"), find_place("Denver, CO"))
         self.assertIsNone(find_place("Denver"))  # Multiple states have a Denver.
         self.assertIsNone(find_place("123 Main St, Albuquerque, NM"))
+        self.assertEqual(find_place("San Francisco, CA"), (-122.419, 37.7793))
 
 
 @override_settings(ROUTING_API_KEY="test")
@@ -28,7 +29,7 @@ class SharedRequestTests(SimpleTestCase):
         cache.clear()
         self.addCleanup(cache.clear)
 
-    @patch("planner.routing.requests.request")
+    @patch("planner.routing.requests.Session.request")
     def test_redirects_do_not_add_provider_requests(self, outbound):
         redirect = Response()
         redirect.status_code = 307

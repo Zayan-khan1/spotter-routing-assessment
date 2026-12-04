@@ -84,7 +84,7 @@ class TripAPITests(TestCase):
         Station.objects.create(opis_id=2, **fixture, price=D(1), longitude=-95, latitude=35.1)
 
     @override_settings(ROUTING_API_KEY="test")
-    @patch("planner.routing.requests.request")
+    @patch("planner.routing.requests.Session.request")
     def test_cheaper_route_wins_with_two_calls_and_cached_map(self, outbound):
         outbound.side_effect = self.provider_response
         self.add_stations()
@@ -112,7 +112,7 @@ class TripAPITests(TestCase):
         self.assertEqual(outbound.call_count, 2)
 
     @override_settings(ROUTING_API_KEY="test")
-    @patch("planner.routing.requests.request")
+    @patch("planner.routing.requests.Session.request")
     def test_prices_a_road_route_through_promising_off_route_station(self, outbound):
         outbound.side_effect = self.provider_response
         self.add_stations()
@@ -128,7 +128,7 @@ class TripAPITests(TestCase):
         self.assertEqual(data["provider_calls"]["total"], 3)
 
     @override_settings(ROUTING_API_KEY="test")
-    @patch("planner.routing.requests.request")
+    @patch("planner.routing.requests.Session.request")
     def test_uses_spare_call_for_a_feasible_detour_from_shorter_route(self, outbound):
         def provider_response(method, url, **kwargs):
             response = self.provider_response(method, url, **kwargs)
@@ -165,7 +165,7 @@ class TripAPITests(TestCase):
         self.assertEqual(outbound.call_count, 3)
 
     @override_settings(ROUTING_API_KEY="test")
-    @patch("planner.routing.requests.request")
+    @patch("planner.routing.requests.Session.request")
     def test_state_name_leaves_room_for_a_fuel_cost_comparison(self, outbound):
         outbound.side_effect = self.provider_response
         self.add_stations()
@@ -177,7 +177,7 @@ class TripAPITests(TestCase):
         self.assertEqual(result["total_spent_usd"], "20.00")
 
     @override_settings(ROUTING_API_KEY="test")
-    @patch("planner.routing.requests.request")
+    @patch("planner.routing.requests.Session.request")
     def test_long_trip_overlaps_two_directions_requests(self, outbound):
         both_started = Barrier(2, timeout=3)
 
@@ -196,7 +196,29 @@ class TripAPITests(TestCase):
         self.assertEqual(outbound.call_count, 2)
 
     @override_settings(ROUTING_API_KEY="test")
-    @patch("planner.routing.requests.request")
+    @patch("planner.routing.requests.Session.request")
+    def test_preview_reads_initial_geometry_without_provider_calls(self, outbound):
+        trip = {"origin": "Dallas, TX", "destination": "Tulsa, OK", "starting_fuel_gallons": 50}
+        attempt = {"X-Route-Request-ID": "12345678-1234-1234-1234-123456789abc"}
+
+        def provider_response(method, url, **kwargs):
+            if kwargs["json"]["preference"] == "shortest":
+                preview = self.client.post("/api/v1/trips/plan/", trip, content_type="application/json",
+                                           headers={**attempt, "X-Route-Cache-Only": "preview"})
+                self.assertEqual(preview.status_code, 200)
+                self.assertEqual(preview.json()["type"], "LineString")
+                self.assertEqual(preview.json()["coordinates"][1], [-95, 35])
+            return self.provider_response(method, url, **kwargs)
+
+        self.add_stations()
+        outbound.side_effect = provider_response
+        response = self.client.post("/api/v1/trips/plan/", trip, content_type="application/json", headers=attempt)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["total_spent_usd"], "20.00")
+        self.assertEqual(outbound.call_count, 2)
+
+    @override_settings(ROUTING_API_KEY="test")
+    @patch("planner.routing.requests.Session.request")
     def test_bridges_two_fuel_gaps_with_one_waypoint_request(self, outbound):
         def provider_response(method, url, **kwargs):
             response = self.provider_response(method, url, **kwargs)
@@ -227,7 +249,7 @@ class TripAPITests(TestCase):
         self.assertEqual(payload["radiuses"], [3500, 350, 350, 3500])
 
     @override_settings(ROUTING_API_KEY="test")
-    @patch("planner.routing.requests.request")
+    @patch("planner.routing.requests.Session.request")
     def test_budget_limited_plan_is_upgraded_on_repeat(self, outbound):
         outbound.side_effect = self.provider_response
         self.add_stations()

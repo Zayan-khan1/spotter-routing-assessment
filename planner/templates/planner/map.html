@@ -117,9 +117,9 @@
       form.elements.starting_fuel_gallons.value = savedPlan.starting_fuel_gallons;
       showPlan(savedPlan);
     }
-    function requestPlan(body, requestId, cacheOnly = false) {
+    function requestPlan(body, requestId, cacheOnly) {
       const headers = {'Content-Type': 'application/json', 'X-Route-Request-ID': requestId};
-      if (cacheOnly) headers['X-Route-Cache-Only'] = '1';
+      if (cacheOnly) headers['X-Route-Cache-Only'] = cacheOnly;
       const signal = cacheOnly ? AbortSignal.timeout(2500) : undefined;
       return fetch('/api/v1/trips/plan/', {method: 'POST', headers, body, signal});
     }
@@ -128,7 +128,7 @@
       for (const delay of [0, 1500, 3500, 7000]) {
         if (delay) await new Promise(resolve => setTimeout(resolve, delay));
         try {
-          const response = await requestPlan(body, requestId, true);
+          const response = await requestPlan(body, requestId, '1');
           if (response.ok) return await response.json();
         } catch {
           // Only check for an existing result. A new routing request needs another click.
@@ -136,14 +136,35 @@
       }
       throw new Error('The connection closed before the route was received. Select Plan route to try again.');
     }
-    async function loadPlan(body) {
-      const requestId = crypto.randomUUID();
+    async function previewWhileWaiting(body, requestId, signal) {
+      for (const delay of [1400, 2100, 3000, 4000]) {
+        await new Promise(resolve => setTimeout(resolve, delay));
+        if (signal.aborted) return;
+        try {
+          const response = await requestPlan(body, requestId, 'preview');
+          if (!response.ok) continue;
+          const route = await response.json();
+          if (signal.aborted) return;
+          layers.clearLayers();
+          stops.replaceChildren();
+          routeOptions.hidden = true;
+          const line = L.geoJSON(route, {style: {color: '#647b79', weight: 4, dashArray: '7 8'}}).addTo(layers);
+          map.fitBounds(line.getBounds(), {padding: [24, 24]});
+          status.textContent = 'Initial route shown. Comparing fuel costs…';
+          return;
+        } catch {
+          // The final response is still in progress.
+        }
+      }
+    }
+    async function loadPlan(body, requestId, preview) {
       let response;
       let payload;
       try {
         response = await requestPlan(body, requestId);
         payload = await response.text();
       } catch {
+        preview.abort();
         return recoverPlan(body, requestId);
       }
       const result = JSON.parse(payload);
@@ -154,12 +175,18 @@
       event.preventDefault();
       form.querySelector('button').disabled = true;
       status.textContent = 'Planning route…';
+      const preview = new AbortController();
       try {
         const body = JSON.stringify(Object.fromEntries(new FormData(form)));
-        showPlan(await loadPlan(body));
+        const requestId = crypto.randomUUID();
+        previewWhileWaiting(body, requestId, preview.signal);
+        const plan = await loadPlan(body, requestId, preview);
+        preview.abort();
+        showPlan(plan);
       } catch (error) {
         status.textContent = error.message;
       } finally {
+        preview.abort();
         form.querySelector('button').disabled = false;
       }
     });

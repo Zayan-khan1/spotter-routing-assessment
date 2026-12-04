@@ -3,7 +3,7 @@ import json
 import math
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
-from threading import Lock
+from threading import Lock, local
 
 import requests
 from django.conf import settings
@@ -18,6 +18,7 @@ MAX_PROVIDER_CALLS = 3
 ENDPOINT_SNAP_METRES = 3500
 _in_flight = {}
 _in_flight_lock = Lock()
+_connections = local()
 
 
 class RouteProviderError(Exception):
@@ -58,8 +59,12 @@ class Route:
 
 
 def _fetch(path, payload, method):
+    # Requests sessions are thread-local so sequential calls can reuse their TLS
+    # connection while parallel directions requests have independent sessions.
+    if not hasattr(_connections, "session"):
+        _connections.session = requests.Session()
     try:
-        response = requests.request(
+        response = _connections.session.request(
             method, BASE_URL + path,
             headers={"Authorization": settings.ROUTING_API_KEY}, timeout=(3, 12),
             allow_redirects=False,

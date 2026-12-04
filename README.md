@@ -66,6 +66,9 @@ The response contains the selected route as GeoJSON, distance and estimated driv
 - **The app makes at most three provider calls per plan, including geocoding.** Every outbound call reserves a slot before sending. Errors count against the budget, and the HTTP client uses no automatic retries or redirects. A trip that needs no fuel purchase can finish in one directions call if both endpoints resolve locally. Two uncached remote lookups leave one call for directions. The hosted provider limits its built-in alternative-route feature to 100 km, so the planner requests individual road routes when it has budget to compare longer trips. [Hosted openrouteservice limits](https://giscience.github.io/openrouteservice/hosted-api-restrictions)
 - **Long trips can overlap the two initial directions calls.** If the endpoints are farther apart than the starting fuel can cover even after allowing for both road snaps, and two calls are available, the fastest and distance-focused requests run concurrently. Other trips check the fastest route first so a trip that can finish on its starting fuel can avoid a second directions call.
 - **The planner reuses completed work.** Geocodes and route geometry are cached for an hour. Simultaneous identical lookups in the same process share an upstream request. A completed trip comparison can be reused for up to 30 minutes with zero provider calls. If the call budget allows only the initial route, its map is still available. Submitting the trip again can use the cached lookups to compare alternatives. The browser loads map tiles separately.
+- **Provider connections can be reused.** Sequential requests on the same worker thread share an HTTP session. Separate threads keep separate sessions for concurrent directions calls.
+- **The map can show the initial route during comparison.** A slow request can display a dashed preview from geometry the server already has. The final route and price appear once the comparison finishes. The preview reads from the local cache and makes zero provider calls.
+- **San Francisco uses a road-accessible representative point.** Its Census reference point is offshore and the routing provider could not snap it to a road. City-level requests use the City Hall coordinates. [San Francisco civic data example](https://github.com/city-of-san-francisco/city-of-san-francisco)
 
 ## Station coordinate coverage
 
@@ -111,6 +114,8 @@ Each row compares the same trip and starting fuel before and after the change. T
 
 The examples above use the imported station matches except for the controlled regression fixture. The separate six-coordinate setup check confirms the repository's demo procedure with the smaller seed dataset.
 
+A repeatable random sample of ten US city pairs used starting fuel between 20.2 and 49.9 gallons. It included no-purchase trips, longer comparisons, and a trip that was infeasible with the supplied station coverage. The sample also exposed the San Francisco endpoint issue. After correcting its reference point, Los Angeles to San Francisco with 41.2 gallons returned a 380.5-mile route in one call with $0.00 in purchases.
+
 Cold response times depend on provider latency, route length, and how many upstream calls the plan needs. Django compresses GeoJSON responses and saved map pages for clients that accept gzip, keeping the route coordinates intact while reducing transfer size.
 
 If the browser loses its connection while a plan is running, the page briefly checks the cache for the result. Those checks make zero routing-provider calls.
@@ -125,3 +130,5 @@ The following payload sizes are from a local HTTP test of Dallas to Los Angeles 
 | Saved map HTML | 348,197 bytes | 95,181 bytes | 72.7% |
 
 In a separate live test with city and state inputs and 50 starting gallons, overlapping the first two directions requests reduced one cold Dallas, TX to Los Angeles, CA run from **4.84 seconds to 4.19 seconds**. Both runs returned the same **$290.00** plan in three provider calls. A cached repeat made zero provider calls. The timings reflect that run and vary with provider latency.
+
+In one Firefox run from Denver to Phoenix with 47.9 starting gallons, the initial route appeared after **6.52 seconds** and the final **$86.83** plan appeared after **11.07 seconds**. The three provider calls covered the full comparison. The map preview made its geometry available about **4.55 seconds** earlier.

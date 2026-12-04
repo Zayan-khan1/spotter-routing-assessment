@@ -153,7 +153,7 @@ def shortest_route(start, finish, calls):
         return None
 
 
-def base_routes(start, finish, starting_fuel, calls):
+def base_routes(start, finish, starting_fuel, calls, on_initial_route=None):
     remaining_calls = routing.MAX_PROVIDER_CALLS - calls.snapshot()["total"]
     # Allow for both road snaps and mileage rounding when ruling out a one-tank trip.
     minimum_distance = straight_line_metres(start, finish) - 2 * routing.ENDPOINT_SNAP_METRES
@@ -164,16 +164,20 @@ def base_routes(start, finish, starting_fuel, calls):
         with ThreadPoolExecutor(max_workers=1) as worker:
             shortest = worker.submit(shortest_route, start, finish, calls)
             fastest = price_route(routing.directions(start, finish, calls), starting_fuel)
+            if on_initial_route and fastest.cost != 0:
+                on_initial_route(fastest)
             return fastest, shortest.result(), True
 
     fastest = price_route(routing.directions(start, finish, calls), starting_fuel)
     if fastest.cost == 0 or calls.snapshot()["total"] >= routing.MAX_PROVIDER_CALLS:
         return fastest, None, False
+    if on_initial_route:
+        on_initial_route(fastest)
     return fastest, shortest_route(start, finish, calls), True
 
 
-def compare_routes(start, finish, starting_fuel, calls):
-    fastest, shortest, compared = base_routes(start, finish, starting_fuel, calls)
+def compare_routes(start, finish, starting_fuel, calls, *, on_initial_route=None):
+    fastest, shortest, compared = base_routes(start, finish, starting_fuel, calls, on_initial_route)
     options = [fastest]
     status = "provider_budget"
     if fastest.cost == 0:

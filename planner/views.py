@@ -66,14 +66,18 @@ def plan_trip(request):
         return JsonResponse({"error": str(error)}, status=400)
 
     key = _plan_key(request, origin, destination, starting_fuel)
-    cache_only = request.headers.get("X-Route-Cache-Only") == "1"
+    cache_only = request.headers.get("X-Route-Cache-Only")
     recovery_key = None
     if attempt_id := request.headers.get("X-Route-Request-ID"):
         try:
             recovery_key = f"recover:{key}:{UUID(attempt_id).hex}"
         except ValueError:
             return JsonResponse({"error": "Invalid route request ID."}, status=400)
-    if cache_only:
+    if cache_only == "preview":
+        if recovery_key and (geometry := cache.get(f"preview:{recovery_key}")):
+            return HttpResponse(geometry, content_type="application/json")
+        return JsonResponse({"error": "The initial route is not ready."}, status=404)
+    if cache_only == "1":
         if recovery_key and (saved_plan := _cached_body(recovery_key)):
             return HttpResponse(saved_plan, content_type="application/json")
         return JsonResponse({"error": "The saved route is not ready."}, status=404)
@@ -86,7 +90,13 @@ def plan_trip(request):
     calls = routing.ProviderCalls()
     try:
         start, finish = routing.geocode_trip(origin, destination, calls)
-        selected, options, comparison_status = compare_routes(start, finish, starting_fuel, calls)
+        def save_initial(plan):
+            geometry = {"type": "LineString", "coordinates": plan.route.coordinates}
+            cache.set(f"preview:{recovery_key}", _json(geometry).content, RECOVERY_TTL_SECONDS)
+
+        selected, options, comparison_status = compare_routes(
+            start, finish, starting_fuel, calls, on_initial_route=save_initial if recovery_key else None,
+        )
     except routing.LocationNotFound as error:
         return JsonResponse({"error": str(error), "provider_calls": calls.snapshot()}, status=422)
     except routing.RouteProviderError as error:

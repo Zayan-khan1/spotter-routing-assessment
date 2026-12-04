@@ -7,6 +7,8 @@ from pathlib import Path
 
 INDEX_PATH = Path(__file__).resolve().parent.parent / "data" / "us_places.csv.gz"
 STATE_INDEX_PATH = INDEX_PATH.with_name("us_states.csv")
+# The Gazetteer point for the city and county is offshore. Use City Hall.
+ROAD_ACCESS_POINTS = {("sanfrancisco", "CA"): (-122.419, 37.7793)}
 
 
 def normalize(value):
@@ -21,7 +23,9 @@ def _places():
     with gzip.open(INDEX_PATH, "rt", encoding="utf-8", newline="") as source:
         for row in csv.DictReader(source):
             city = normalize(row["city"])
-            point = (float(row["longitude"]), float(row["latitude"]))
+            point = ROAD_ACCESS_POINTS.get((city, row["state"]))
+            if point is None:
+                point = (float(row["longitude"]), float(row["latitude"]))
             for key in ((city, row["state"]), (city, None)):
                 if key not in places:
                     places[key] = point
