@@ -1,6 +1,7 @@
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from itertools import combinations
+from math import hypot
 
 from django.db.models import Min
 
@@ -48,6 +49,7 @@ def price_route(route, starting_fuel):
 
 
 PAIR_SHORTLIST_PER_ORDER = 12
+FORWARD_APPROACH_MILES = 8
 
 
 def estimate_detour(plan, stops, starting_fuel, best_cost):
@@ -81,6 +83,29 @@ def estimate_detour(plan, stops, starting_fuel, best_cost):
     return None
 
 
+def extend_detour(plan, pair, nearby, starting_fuel):
+    """Check forward travel through a third stop before requesting a road route."""
+    def forward_cost(stops):
+        # Approximate leaving the route before a station and rejoining ahead.
+        modeled = tuple(replace(site, offset_miles=hypot(site.offset_miles, FORWARD_APPROACH_MILES)
+                                - FORWARD_APPROACH_MILES) for site in stops)
+        return estimate_detour(plan, modeled, starting_fuel, None)
+
+    best = pair
+    best_cost = forward_cost(pair)
+    if best_cost is None:
+        return best
+    pair_ids = {site.station.opis_id for site in pair}
+    for site in nearby:
+        if site.station.opis_id in pair_ids:
+            continue
+        stops = tuple(sorted((*pair, site), key=lambda stop: stop.mile))
+        cost = forward_cost(stops)
+        if cost is not None and cost < best_cost:
+            best, best_cost = stops, cost
+    return best
+
+
 def promising_fuel_waypoints(plans, starting_fuel):
     """Rank modeled visits before spending one request on real road geometry."""
     floor = Station.objects.filter(latitude__isnull=False, longitude__isnull=False).aggregate(price=Min("price"))["price"]
@@ -88,6 +113,7 @@ def promising_fuel_waypoints(plans, starting_fuel):
         return ()
     best_cost = min((plan.cost for plan in plans if plan.cost is not None), default=None)
     best = ()
+    best_pair_context = None
     for plan in plans:
         radius = RANGE
         if best_cost is not None:
@@ -100,6 +126,7 @@ def promising_fuel_waypoints(plans, starting_fuel):
             cost = estimate_detour(plan, (station,), starting_fuel, best_cost)
             if cost is not None and (best_cost is None or cost < best_cost):
                 best_cost, best = cost, (station,)
+                best_pair_context = None
 
         # Keep both cheap stations and stations with little extra driving, even
         # when neither member can make a valid single-stop detour on its own.
@@ -111,6 +138,10 @@ def promising_fuel_waypoints(plans, starting_fuel):
             cost = estimate_detour(plan, (first, second), starting_fuel, best_cost)
             if cost is not None and (best_cost is None or cost < best_cost):
                 best_cost, best = cost, (first, second)
+                best_pair_context = (plan, nearby)
+    if best_pair_context is not None:
+        plan, nearby = best_pair_context
+        best = extend_detour(plan, best, nearby, starting_fuel)
     return tuple((site.station.longitude, site.station.latitude) for site in best)
 
 

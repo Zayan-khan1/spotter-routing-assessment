@@ -1,4 +1,5 @@
 from decimal import Decimal as D
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.core.cache import cache
@@ -9,9 +10,18 @@ from . import routing
 from .geometry import METRES_PER_MILE
 from .models import Station
 from .optimizer import Candidate, NoFuelPlan, optimize
+from .planning import extend_detour
 
 
 class FuelPlanTests(TestCase):
+    def test_adds_a_cheaper_third_waypoint_when_the_pair_can_reach_it(self):
+        first = Candidate(D(175), D(4), SimpleNamespace(opis_id=1), 1.0)
+        second = Candidate(D(640), D(3), SimpleNamespace(opis_id=2), 1.0)
+        third = Candidate(D(930), D(2), SimpleNamespace(opis_id=3), 1.0)
+        plan = SimpleNamespace(distance=D(1100), stations=[])
+        pair = (first, second)
+        self.assertEqual(extend_detour(plan, pair, [first, second, third], D(20)), (*pair, third))
+
     def test_buys_minimum_at_expensive_stop_and_more_at_cheap_stop(self):
         stops = [Candidate(D(400), D("5"), "first"), Candidate(D(580), D("3"), "second")]
         purchases, total, remaining = optimize(D(1000), stops, D(50))
