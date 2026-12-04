@@ -63,7 +63,7 @@
     <label hidden>Starting fuel (gal)<input name="starting_fuel_gallons" aria-describedby="fuel-assumption" type="number" min="0" max="50" step="any" value="50" required disabled></label>
     <button>Plan route</button>
   </form>
-  <p id="fuel-assumption">The default starting tank is full (50 gallons). The total covers fuel purchased during the trip.</p>
+  <p id="fuel-assumption">The default starting tank is full (50 gallons). The total only covers fuel purchased during the trip.</p>
   <p id="status" aria-live="polite">{% if plan_expired %}This map has expired. Plan a new route above.{% endif %}</p>
   <p id="fuel-cost-breakdown" hidden></p>
   {{ saved_plan|json_script:"saved-plan" }}
@@ -107,8 +107,8 @@
       startingFuel.disabled = fuelMode.value === 'full_tank';
       startingFuel.closest('label').hidden = startingFuel.disabled;
       fuelAssumption.textContent = {
-        full_tank: 'The truck starts with 50 gallons. The total covers fuel purchased during the trip.',
-        custom_tank: 'Enter the starting gallons. The total covers fuel purchased during the trip.',
+        full_tank: 'The truck starts with 50 gallons. The total only covers fuel purchased during the trip.',
+        custom_tank: 'Enter the starting gallons. The total only covers fuel purchased during the trip.',
         all_fuel_used: 'Starting fuel used is valued at the closest station with a price in the dataset.',
       }[fuelMode.value];
     }
