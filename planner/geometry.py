@@ -20,6 +20,11 @@ def _xyz(lonlat):
     ])
 
 
+def straight_line_metres(start, finish):
+    endpoints = _xyz([start, finish])
+    return float(np.linalg.norm(endpoints[1] - endpoints[0]))
+
+
 class RouteGeometry:
     """Project stations onto the road polyline using an index shared by both searches."""
 

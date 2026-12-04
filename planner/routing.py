@@ -15,6 +15,7 @@ BASE_URL = "https://api.heigit.org"
 GEOCODE_PATH = "/pelias/v1/search"
 DIRECTIONS_PATH = "/openrouteservice/v2/directions/driving-car/geojson"
 MAX_PROVIDER_CALLS = 3
+ENDPOINT_SNAP_METRES = 3500
 _in_flight = {}
 _in_flight_lock = Lock()
 
@@ -126,7 +127,7 @@ def geocode_trip(origin, destination, calls):
 def directions(start, finish, calls, *, preference="fastest", fuel_waypoints=()):
     # Some city reference points are more than 350 m from a mapped road.
     waypoints = [start, *fuel_waypoints, finish]
-    radiuses = [3500, *([350] * len(fuel_waypoints)), 3500]
+    radiuses = [ENDPOINT_SNAP_METRES, *([350] * len(fuel_waypoints)), ENDPOINT_SNAP_METRES]
     payload = {"coordinates": waypoints, "radiuses": radiuses,
                "instructions": False, "preference": preference}
     data = _request(DIRECTIONS_PATH, payload, calls, method="POST")

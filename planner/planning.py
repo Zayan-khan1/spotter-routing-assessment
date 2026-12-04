@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from itertools import combinations
@@ -6,7 +7,7 @@ from math import hypot
 from django.db.models import Min
 
 from . import routing
-from .geometry import CORRIDOR_MILES, METRES_PER_MILE, RouteGeometry
+from .geometry import CORRIDOR_MILES, METRES_PER_MILE, RouteGeometry, straight_line_metres
 from .models import Station
 from .optimizer import MPG, RANGE, Candidate, NoFuelPlan, optimize
 
@@ -145,23 +146,46 @@ def promising_fuel_waypoints(plans, starting_fuel):
     return tuple((site.station.longitude, site.station.latitude) for site in best)
 
 
-def compare_routes(start, finish, starting_fuel, calls):
+def shortest_route(start, finish, calls):
+    try:
+        return routing.directions(start, finish, calls, preference="shortest")
+    except routing.RouteProviderError:
+        return None
+
+
+def base_routes(start, finish, starting_fuel, calls):
+    remaining_calls = routing.MAX_PROVIDER_CALLS - calls.snapshot()["total"]
+    # Allow for both road snaps and mileage rounding when ruling out a one-tank trip.
+    minimum_distance = straight_line_metres(start, finish) - 2 * routing.ENDPOINT_SNAP_METRES
+    can_compare_in_parallel = (
+        remaining_calls >= 2 and minimum_distance > float(starting_fuel * MPG) * METRES_PER_MILE + 1
+    )
+    if can_compare_in_parallel:
+        with ThreadPoolExecutor(max_workers=1) as worker:
+            shortest = worker.submit(shortest_route, start, finish, calls)
+            fastest = price_route(routing.directions(start, finish, calls), starting_fuel)
+            return fastest, shortest.result(), True
+
     fastest = price_route(routing.directions(start, finish, calls), starting_fuel)
+    if fastest.cost == 0 or calls.snapshot()["total"] >= routing.MAX_PROVIDER_CALLS:
+        return fastest, None, False
+    return fastest, shortest_route(start, finish, calls), True
+
+
+def compare_routes(start, finish, starting_fuel, calls):
+    fastest, shortest, compared = base_routes(start, finish, starting_fuel, calls)
     options = [fastest]
     status = "provider_budget"
     if fastest.cost == 0:
         status = "zero_cost_on_fastest"
-    elif calls.snapshot()["total"] < routing.MAX_PROVIDER_CALLS:
-        try:
-            shortest = routing.directions(start, finish, calls, preference="shortest")
-        except routing.RouteProviderError:
+    elif compared:
+        if shortest is None:
             status = "alternative_unavailable"
+        elif shortest.coordinates == fastest.route.coordinates and shortest.distance_metres == fastest.route.distance_metres:
+            status = "same_path"
         else:
-            if shortest.coordinates == fastest.route.coordinates and shortest.distance_metres == fastest.route.distance_metres:
-                status = "same_path"
-            else:
-                options.append(price_route(shortest, starting_fuel))
-                status = "compared"
+            options.append(price_route(shortest, starting_fuel))
+            status = "compared"
         if calls.snapshot()["total"] < routing.MAX_PROVIDER_CALLS and all(plan.cost != 0 for plan in options):
             waypoints = promising_fuel_waypoints(options, starting_fuel)
             if waypoints:

@@ -1,4 +1,5 @@
 from decimal import Decimal as D
+from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -169,6 +170,25 @@ class TripAPITests(TestCase):
         self.assertEqual(result["provider_calls"], {"geocoding": 1, "routing": 2, "total": 3})
         self.assertEqual(result["route_comparison"]["selected_preference"], "shortest")
         self.assertEqual(result["total_spent_usd"], "20.00")
+
+    @override_settings(ROUTING_API_KEY="test")
+    @patch("planner.routing.requests.request")
+    def test_long_trip_overlaps_two_directions_requests(self, outbound):
+        both_started = Barrier(2, timeout=3)
+
+        def provider_response(method, url, **kwargs):
+            both_started.wait()
+            return self.provider_response(method, url, **kwargs)
+
+        self.add_stations()
+        outbound.side_effect = provider_response
+        response = self.client.post("/api/v1/trips/plan/", {
+            "origin": "Dallas, TX", "destination": "Los Angeles, CA", "starting_fuel_gallons": 50,
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["total_spent_usd"], "20.00")
+        self.assertEqual(response.json()["provider_calls"]["total"], 2)
+        self.assertEqual(outbound.call_count, 2)
 
     @override_settings(ROUTING_API_KEY="test")
     @patch("planner.routing.requests.request")
