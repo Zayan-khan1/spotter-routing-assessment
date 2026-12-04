@@ -26,7 +26,7 @@
           "mode": "raw",
           "raw": "{\n  \"origin\": \"Oklahoma City, OK\",\n  \"destination\": \"Indianapolis, IN\",\n  \"starting_fuel_gallons\": 50\n}"
         },
-        "description": "The example starts with 50 gallons. Open map_url to see the selected route and fuel stops. Add ?details=1 to the request URL for the route comparison and provider call count."
+        "description": "The example starts with 50 gallons. Open map_url to see the selected route and fuel stops. Read provider_calls for the number of upstream requests. Add ?details=1 for the route comparison."
       }
     },
     {

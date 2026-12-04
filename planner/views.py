@@ -54,6 +54,7 @@ def _plan_result(request, result):
     return _json({
         "map_url": result["map_url"],
         "total_spent_usd": result["total_spent_usd"],
+        "provider_calls": result["provider_calls"],
         "fuel_stops": [{field: stop[field] for field in stop_fields} for stop in result["fuel_stops"]],
     })
 
