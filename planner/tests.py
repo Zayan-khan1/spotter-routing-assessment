@@ -262,7 +262,7 @@ class TripAPITests(TestCase):
         self.add_stations()
         payload = {"origin": "100 Example St, Dallas, TX", "destination": "100 Example St, Tulsa, OK", "starting_fuel_gallons": 50}
         attempt = {"X-Route-Request-ID": "12345678-1234-1234-1234-123456789abc"}
-        first = self.client.post("/api/v1/trips/plan/?details=1", payload, content_type="application/json", headers=attempt)
+        first = self.client.post("/api/v1/trips/plan/", payload, content_type="application/json", headers=attempt)
         self.assertEqual(first.status_code, 200, first.content)
         data = first.json()
         self.assertEqual(data["provider_calls"], {"geocoding": 2, "routing": 1, "total": 3})
@@ -274,9 +274,10 @@ class TripAPITests(TestCase):
         missing = self.client.post("/api/v1/trips/plan/?details=1", repeat_payload, content_type="application/json",
                                    headers={**recover, "X-Route-Request-ID": "12345678-1234-1234-1234-123456789abd"})
         self.assertEqual(missing.status_code, 404)
-        recovered = self.client.post("/api/v1/trips/plan/?details=1", repeat_payload,
+        recovered = self.client.post("/api/v1/trips/plan/", repeat_payload,
                                      content_type="application/json", headers=recover).json()
         self.assertEqual(recovered["map_url"], data["map_url"])
+        self.assertEqual(recovered["route"]["type"], "LineString")
         self.assertEqual(recovered["provider_calls"]["total"], 0)
         self.assertEqual(outbound.call_count, 3)
         repeat = self.client.post("/api/v1/trips/plan/?details=1", repeat_payload, content_type="application/json").json()

@@ -43,7 +43,9 @@ def _json(data):
 
 
 def _plan_result(request, result):
-    if request.GET.get("details") == "1":
+    # The map submits a request ID, including in tabs opened before compact
+    # responses were introduced. It needs the full geometry in either case.
+    if request.GET.get("details") == "1" or request.headers.get("X-Route-Request-ID"):
         if isinstance(result, bytes):
             return HttpResponse(result, content_type="application/json")
         return _json(result)

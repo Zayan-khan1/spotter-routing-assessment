@@ -56,8 +56,13 @@
     function showPlan(result) {
       layers.clearLayers();
       stops.replaceChildren();
-      const line = L.geoJSON(result.route, {style: {color: '#14544e', weight: 5}}).addTo(layers);
-      map.fitBounds(line.getBounds(), {padding: [24, 24]});
+      const line = L.geoJSON(result.route, {style: {color: '#14544e', weight: 5}});
+      const bounds = line.getBounds();
+      if (!bounds.isValid()) {
+        throw new Error('The route geometry is missing. Open the saved map or refresh the planner and try again.');
+      }
+      line.addTo(layers);
+      map.fitBounds(bounds, {padding: [24, 24]});
       status.textContent = `${result.distance_miles.toFixed(1)} miles · ${minutesLabel(result.duration_minutes)} driving · $${result.total_spent_usd} spent at fuel stops`;
       if (result.route_comparison.status === 'provider_budget') {
         status.textContent += ' · Initial route only. Select Plan route again to compare alternatives using the saved location lookups.';
