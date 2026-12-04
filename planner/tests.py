@@ -186,3 +186,32 @@ class TripAPITests(TestCase):
             content_type="application/json",
         )
         self.assertEqual(response.status_code, 400)
+
+    @override_settings(ROUTING_API_KEY="test")
+    @patch("planner.routing.requests.request")
+    def test_values_only_starting_fuel_used_and_selects_by_total_cost(self, outbound):
+        def short_route(method, url, **kwargs):
+            response = self.provider_response(method, url, **kwargs)
+            shorter = kwargs["json"]["preference"] == "shortest"
+            summary = response.json.return_value["features"][0]["properties"]["summary"]
+            summary["distance"] = (100 if shorter else 120) * METRES_PER_MILE
+            return response
+
+        outbound.side_effect = short_route
+        self.add_stations()
+        Station.objects.filter(opis_id=1).update(longitude=-96.8, latitude=32.8)
+        trip = {"origin": "Dallas, TX", "destination": "Tulsa, OK"}
+        default = self.client.post("/api/v1/trips/plan/", trip, content_type="application/json").json()
+        self.assertEqual(default["total_spent_usd"], "0.00")
+        self.assertEqual(default["fuel_cost_mode"], "full_tank")
+        trip["fuel_cost_mode"] = "all_fuel_used"
+        response = self.client.post("/api/v1/trips/plan/", trip, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        result = response.json()
+        self.assertEqual(result["starting_fuel_price_reference"]["station_id"], 1)
+        self.assertEqual(result["route_comparison"]["selected_preference"], "shortest")
+        self.assertEqual(result["starting_fuel_used_gallons"], 10)
+        self.assertEqual(result["ending_fuel_gallons"], 40)
+        self.assertEqual(result["total_spent_usd"], "0.00")
+        self.assertEqual(result["total_fuel_cost_usd"], "30.00")
+        self.assertEqual(outbound.call_count, 2)

@@ -40,14 +40,20 @@ The response contains the selected route as GeoJSON, distance and estimated driv
 
 ## Starting fuel and cost
 
-The assignment specifies a 500-mile range and 10 MPG. It leaves the starting fuel open, so the API assumes a full **50-gallon tank** by default (500 ÷ 10). To override that assumption, send `starting_fuel_gallons` between **0 and 50**.
+The 500-mile range and 10 MPG imply a 50-gallon tank. Select a `fuel_cost_mode`:
 
-`total_spent_usd` is the amount paid at recommended stops during the trip. It excludes the value of fuel already in the tank. A trip within range of the starting fuel can therefore report **$0.00 spent** even though `fuel_consumed_gallons` is greater than zero.
+| Mode | Starting tank | Cost basis |
+| --- | --- | --- |
+| `full_tank` (default) | 50 gallons | Purchases during the trip |
+| `custom_tank` | Supply `starting_fuel_gallons` from 0 to 50 | Purchases during the trip |
+| `all_fuel_used` | 50 gallons by default, with an optional override | Purchases plus the value of starting fuel consumed |
+
+Requests that supply fewer than 50 starting gallons without a mode use `custom_tank`. `total_spent_usd` reports purchases in every mode. `total_fuel_cost_usd` is the amount used to compare routes. In `all_fuel_used` mode, the planner uses the nearest geocoded station in the supplied price data by straight-line distance. It reports the reference station, its gallon price, the starting gallons used and their estimated value. Starting fuel left at arrival is excluded.
 
 ## Routing and optimization
 
 - City and state pairs, full state names, and unambiguous bare city names in the bundled [2025 US Census Gazetteer](https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.2025.html) resolve locally. Ambiguous names and street addresses use openrouteservice geocoding. The index uses representative points for cities and states. Use a street address for a specific departure point. `scripts/build_place_index.py` reproduces the index from the national places and states ZIP files.
-- The planner prices the fastest route first. A trip within the starting tank range needs no station search and spends $0. If fuel is needed and the request budget permits, the planner prices the distance-focused route as well. It selects the lowest estimated fuel cost and uses driving time to break ties. It applies no maximum trip distance or driving time.
+- The planner prices the fastest route first. In purchases-only mode, a trip within the starting tank range needs no station search and spends $0. If fuel is needed and the request budget permits, the planner prices the distance-focused route as well. It selects the lowest estimated fuel cost and uses driving time to break ties. It applies no maximum trip distance or driving time.
 - When another request is available, the planner screens single-station detours along both road options. The screen estimates an out-and-back visit using straight-line distances, prices from the CSV, and the available fuel. It checks promising stops with openrouteservice and prices the resulting road geometry before selection. The search optimizes the routes it evaluates. Its geometric screen and the supplied station coverage limit which alternatives it can discover.
 - A cold request uses one to three provider calls, including any geocoding. Two uncached remote locations leave room for one directions call. The [hosted openrouteservice API](https://giscience.github.io/openrouteservice/hosted-api-restrictions) caps its built-in alternative-route calculation at 100 km. The planner requests individual road routes so it can compare long US trips. Cached routes and geocodes last an hour. Identical simultaneous provider lookups in the same process share one request. An identical successful plan reuses its response and map link for up to 30 minutes, with zero provider calls. The browser loads map tiles separately.
 - The import stores station identity and decimal pricing in the configured database. Identical locations sharing an OPIS ID are combined using their lowest listed retail price, and IDs with contradictory locations are reported for review. The CSV is a supplied price snapshot.

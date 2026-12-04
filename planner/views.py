@@ -12,7 +12,8 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from . import routing
-from .optimizer import MPG
+from .geometry import nearest_priced_station
+from .optimizer import MPG, RANGE
 from .planning import compare_routes
 
 logger = logging.getLogger("planner.trips")
@@ -25,10 +26,10 @@ def _location(value):
     return value.strip()
 
 
-def _plan_key(request, origin, destination, starting_fuel):
+def _plan_key(request, origin, destination, starting_fuel, fuel_mode):
     inputs = (request.scheme, request.get_host(), origin.casefold(), destination.casefold(),
-              str(starting_fuel.normalize()))
-    return "trip:v2:" + hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+              str(starting_fuel.normalize()), fuel_mode)
+    return "trip:v3:" + hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
 
 
 def _cached_body(trip_key):
@@ -37,8 +38,8 @@ def _cached_body(trip_key):
         return cache.get(f"map:{plan_id}")
 
 
-def _json(data):
-    return JsonResponse(data, json_dumps_params={"separators": (",", ":")})
+def _json(data, *, status=200):
+    return JsonResponse(data, status=status, json_dumps_params={"separators": (",", ":")})
 
 
 @require_POST
@@ -50,23 +51,40 @@ def plan_trip(request):
         if not isinstance(body, dict):
             raise ValueError("Expected a JSON object.")
         origin, destination = (_location(body.get(field)) for field in ("origin", "destination"))
-        starting_fuel = Decimal(str(body.get("starting_fuel_gallons", 50)))
-        if not starting_fuel.is_finite() or not 0 <= starting_fuel <= 50:
+        tank_capacity = RANGE / MPG
+        starting_fuel = Decimal(str(body.get("starting_fuel_gallons", tank_capacity)))
+        if not starting_fuel.is_finite() or not 0 <= starting_fuel <= tank_capacity:
             raise ValueError("Starting fuel must be between 0 and 50 gallons.")
+        default_mode = "full_tank" if starting_fuel == tank_capacity else "custom_tank"
+        fuel_mode = body.get("fuel_cost_mode", default_mode)
+        if fuel_mode not in ("full_tank", "custom_tank", "all_fuel_used"):
+            raise ValueError("Fuel cost mode must be full_tank, custom_tank, or all_fuel_used.")
+        if fuel_mode == "full_tank" and starting_fuel != tank_capacity:
+            raise ValueError("Full-tank mode requires 50 gallons of starting fuel.")
         if origin.casefold() == destination.casefold():
             raise ValueError("Origin and destination must differ.")
     except (UnicodeDecodeError, json.JSONDecodeError, InvalidOperation, ValueError) as error:
         return JsonResponse({"error": str(error)}, status=400)
 
     calls = routing.ProviderCalls()
-    key = _plan_key(request, origin, destination, starting_fuel)
+    key = _plan_key(request, origin, destination, starting_fuel, fuel_mode)
     if cached_plan := _cached_body(key):
         logger.info("Trip plan served from cache external_calls=0")
         return HttpResponse(cached_plan, content_type="application/json")
 
     try:
         start, finish = routing.geocode_trip(origin, destination, calls)
-        selected, options, comparison_status = compare_routes(start, finish, starting_fuel, calls)
+        include_starting_cost = fuel_mode == "all_fuel_used"
+        price_reference = None
+        if include_starting_cost and starting_fuel > 0:
+            price_reference = nearest_priced_station(start)
+            if price_reference is None:
+                return _json({"error": "No mapped station is available to price starting fuel.",
+                              "provider_calls": calls.snapshot()}, status=422)
+        starting_price = price_reference.price if price_reference else Decimal(0)
+        selected, options, comparison_status = compare_routes(
+            start, finish, starting_fuel, calls, starting_fuel_price=starting_price,
+        )
     except routing.LocationNotFound as error:
         return JsonResponse({"error": str(error), "provider_calls": calls.snapshot()}, status=422)
     except routing.RouteProviderError as error:
@@ -103,11 +121,22 @@ def plan_trip(request):
         "route": {"type": "LineString", "coordinates": selected.route.coordinates},
         "duration_minutes": round(selected.route.duration_seconds / 60, 1),
         "route_comparison": comparison,
+        "fuel_cost_mode": fuel_mode,
         "starting_fuel_gallons": float(starting_fuel),
+        "starting_fuel_used_gallons": float(min(distance / MPG, starting_fuel)),
         "fuel_consumed_gallons": float(distance / MPG),
         "ending_fuel_gallons": float(selected.remaining),
         "fuel_purchased_gallons": float(sum(gallons for _, gallons, _ in purchases)),
         "total_spent_usd": str(selected.cost),
+        "starting_fuel_cost_usd": str(selected.starting_fuel_value(starting_fuel, starting_price)),
+        "total_fuel_cost_usd": str(selected.total_fuel_cost(starting_fuel, starting_price)),
+        "starting_fuel_price_reference": {
+            "station_id": price_reference.opis_id,
+            "name": price_reference.name,
+            "city": price_reference.city,
+            "state": price_reference.state,
+            "price_per_gallon_usd": str(price_reference.price),
+        } if price_reference else None,
         "fuel_stops": [
             {
                 "station_id": item.station.opis_id,
@@ -130,7 +159,7 @@ def plan_trip(request):
             "maximum_range_miles": 500,
             "miles_per_gallon": 10,
             "station_access_miles_included": False,
-            "starting_fuel_cost_included": False,
+            "starting_fuel_cost_included": include_starting_cost,
         },
     }
     # Encode the large GeoJSON once for subsequent identical requests and map views.
