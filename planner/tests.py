@@ -92,6 +92,7 @@ class TripAPITests(TestCase):
         self.assertContains(map_response, '20.00')
         repeat = self.client.post("/api/v1/trips/plan/", payload, content_type="application/json").json()
         self.assertEqual(repeat["provider_calls"]["total"], 0)
+        self.assertEqual(repeat["map_url"], data["map_url"])
         self.assertEqual(outbound.call_count, 2)
 
     @override_settings(ROUTING_API_KEY="test")
@@ -99,7 +100,7 @@ class TripAPITests(TestCase):
     def test_prices_a_road_route_through_promising_off_route_station(self, outbound):
         outbound.side_effect = self.provider_response
         self.add_stations()
-        Station.objects.filter(opis_id=2).update(latitude=35.03)
+        Station.objects.filter(opis_id=2).update(latitude=35.20)
         response = self.client.post("/api/v1/trips/plan/", {
             "origin": "Dallas, TX", "destination": "Tulsa, OK",
         }, content_type="application/json")
@@ -107,8 +108,8 @@ class TripAPITests(TestCase):
         data = response.json()
         self.assertEqual(data["route_comparison"]["selected_preference"], "fuel_waypoint")
         self.assertEqual([stop["station_id"] for stop in data["fuel_stops"]], [2])
-        self.assertEqual(outbound.call_args.kwargs["json"]["coordinates"][1], (-95.0, 35.03))
-        self.assertEqual(data["provider_calls"]["total"], 2)
+        self.assertEqual(outbound.call_args.kwargs["json"]["coordinates"][1], (-95.0, 35.20))
+        self.assertEqual(data["provider_calls"]["total"], 3)
 
     @override_settings(ROUTING_API_KEY="test")
     @patch("planner.routing.requests.request")

@@ -1,7 +1,7 @@
 import hashlib
 import json
 import math
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from threading import Lock
 
@@ -15,6 +15,8 @@ BASE_URL = "https://api.heigit.org"
 GEOCODE_PATH = "/pelias/v1/search"
 DIRECTIONS_PATH = "/openrouteservice/v2/directions/driving-car/geojson"
 MAX_PROVIDER_CALLS = 3
+_in_flight = {}
+_in_flight_lock = Lock()
 
 
 class RouteProviderError(Exception):
@@ -54,15 +56,7 @@ class Route:
     duration_seconds: float
 
 
-def _request(path, payload, calls, *, method="GET"):
-    identity = json.dumps([method, path, payload], sort_keys=True)
-    key = "ors:" + hashlib.sha256(identity.encode()).hexdigest()
-    cached = cache.get(key)
-    if cached is not None:
-        return cached
-    if not settings.ROUTING_API_KEY:
-        raise RouteProviderError("Set ROUTING_API_KEY to an openrouteservice key.")
-    calls.reserve("geocoding" if path == GEOCODE_PATH else "routing")
+def _fetch(path, payload, method):
     try:
         response = requests.request(
             method, BASE_URL + path,
@@ -70,11 +64,38 @@ def _request(path, payload, calls, *, method="GET"):
             **({"params": payload} if method == "GET" else {"json": payload}),
         )
         response.raise_for_status()
-        data = response.json()
+        return response.json()
     except (requests.RequestException, ValueError) as error:
         raise RouteProviderError("The routing provider could not complete the request.") from error
-    cache.set(key, data, 3600)
-    return data
+
+
+def _request(path, payload, calls, *, method="GET"):
+    identity = json.dumps([method, path, payload], sort_keys=True)
+    key = "ors:" + hashlib.sha256(identity.encode()).hexdigest()
+    with _in_flight_lock:
+        pending = _in_flight.get(key)
+        if pending is None:
+            cached = cache.get(key)
+            if cached is not None:
+                return cached
+            if not settings.ROUTING_API_KEY:
+                raise RouteProviderError("Set ROUTING_API_KEY to an openrouteservice key.")
+            calls.reserve("geocoding" if path == GEOCODE_PATH else "routing")
+            _in_flight[key] = future = Future()
+    if pending is not None:
+        return pending.result()
+    try:
+        data = _fetch(path, payload, method)
+        cache.set(key, data, 3600)
+        future.set_result(data)
+        return data
+    except BaseException as error:
+        # Wake waiters even when the owner is interrupted. Later requests may retry.
+        future.set_exception(error)
+        raise
+    finally:
+        with _in_flight_lock:
+            del _in_flight[key]
 
 
 def geocode(location, calls):
@@ -89,7 +110,13 @@ def geocode(location, calls):
 
 
 def geocode_trip(origin, destination, calls):
-    # The two independent geocoding lookups can overlap on a cold request.
+    start = find_place(origin)
+    if start is not None:
+        return start, geocode(destination, calls)
+    finish = find_place(destination)
+    if finish is not None:
+        return geocode(origin, calls), finish
+    # Only two remote lookups benefit from a thread pool.
     with ThreadPoolExecutor(max_workers=2) as workers:
         start = workers.submit(geocode, origin, calls)
         finish = workers.submit(geocode, destination, calls)

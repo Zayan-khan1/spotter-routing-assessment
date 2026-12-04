@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from django.core.cache import cache
 
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
@@ -25,17 +25,20 @@ def _location(value):
     return value.strip()
 
 
-def _plan_key(origin, destination, starting_fuel):
-    inputs = (origin.casefold(), destination.casefold(), str(starting_fuel.normalize()))
-    return "trip:" + hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+def _plan_key(request, origin, destination, starting_fuel):
+    inputs = (request.scheme, request.get_host(), origin.casefold(), destination.casefold(),
+              str(starting_fuel.normalize()))
+    return "trip:v2:" + hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
 
 
-def _plan_response(request, plan, provider_calls):
-    result = {**plan, "provider_calls": provider_calls}
-    plan_id = uuid4()
-    cache.set(f"map:{plan_id}", result, PLAN_TTL_SECONDS)
-    result["map_url"] = request.build_absolute_uri(reverse("saved-route-map", kwargs={"plan_id": plan_id}))
-    return JsonResponse(result)
+def _cached_body(trip_key):
+    plan_id = cache.get(trip_key)
+    if plan_id is not None:
+        return cache.get(f"map:{plan_id}")
+
+
+def _json(data):
+    return JsonResponse(data, json_dumps_params={"separators": (",", ":")})
 
 
 @require_POST
@@ -56,10 +59,10 @@ def plan_trip(request):
         return JsonResponse({"error": str(error)}, status=400)
 
     calls = routing.ProviderCalls()
-    key = _plan_key(origin, destination, starting_fuel)
-    if cached_plan := cache.get(key):
+    key = _plan_key(request, origin, destination, starting_fuel)
+    if cached_plan := _cached_body(key):
         logger.info("Trip plan served from cache external_calls=0")
-        return _plan_response(request, cached_plan, calls.snapshot())
+        return HttpResponse(cached_plan, content_type="application/json")
 
     try:
         start, finish = routing.geocode_trip(origin, destination, calls)
@@ -130,10 +133,21 @@ def plan_trip(request):
             "starting_fuel_cost_included": False,
         },
     }
-    # If two requests finish together, reuse the first completed comparison.
-    if not cache.add(key, result, PLAN_TTL_SECONDS):
-        result = cache.get(key, result)
-    return _plan_response(request, result, call_count)
+    # Encode the large GeoJSON once for subsequent identical requests and map views.
+    plan_id = uuid4()
+    result["map_url"] = request.build_absolute_uri(reverse("saved-route-map", kwargs={"plan_id": plan_id}))
+    result["provider_calls"] = {"geocoding": 0, "routing": 0, "total": 0}
+    warm_response = _json(result)
+    cache.set(f"map:{plan_id}", warm_response.content, PLAN_TTL_SECONDS)
+    if not cache.add(key, plan_id, PLAN_TTL_SECONDS):
+        # A concurrent request may have finished first, or its map may have expired.
+        existing = _cached_body(key)
+        if existing is None:
+            cache.set(key, plan_id, PLAN_TTL_SECONDS)
+        else:
+            result = json.loads(existing)
+    result["provider_calls"] = call_count
+    return _json(result)
 
 
 @require_GET
@@ -144,5 +158,7 @@ def route_map(request):
 @require_GET
 def saved_route_map(request, plan_id):
     result = cache.get(f"map:{plan_id}")
+    if isinstance(result, bytes):
+        result = json.loads(result)
     return render(request, "planner/map.html", {"saved_plan": result, "plan_expired": result is None},
                   status=200 if result is not None else 404)

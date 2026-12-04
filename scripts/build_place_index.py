@@ -44,8 +44,8 @@ def main():
                 states = list(csv.DictReader(source, delimiter="|"))
         with states_output.open("w", encoding="utf-8", newline="") as output:
             writer = csv.writer(output, lineterminator="\n")
-            writer.writerow(("state", "latitude", "longitude"))
-            writer.writerows((state["NAME"], state["INTPTLAT"], state["INTPTLONG"]) for state in states)
+            writer.writerow(("state", "usps", "latitude", "longitude"))
+            writer.writerows((state["NAME"], state["USPS"], state["INTPTLAT"], state["INTPTLONG"]) for state in states)
         print(f"Wrote {len(states)} US Census states and equivalents to {states_output}")
 
 

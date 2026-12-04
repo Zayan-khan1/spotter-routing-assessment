@@ -20,59 +20,61 @@ def _xyz(lonlat):
     ])
 
 
-def route_candidates(coordinates, distance_miles, *, corridor_miles=CORRIDOR_MILES):
-    """Project eligible station points onto nearby route segments.
+class RouteGeometry:
+    """Project stations onto the road polyline using an index shared by both searches."""
 
-    Split sparse segments before indexing their midpoints, so a station beside
-    a long straight segment is discoverable even far from the original vertices.
-    """
-    route = _xyz(coordinates)
-    threshold = corridor_miles * METRES_PER_MILE
-    edges = np.diff(route, axis=0)
-    lengths = np.linalg.norm(edges, axis=1)
-    steps = np.maximum(1, np.ceil(lengths / threshold).astype(int))
-    split = np.concatenate([
-        np.linspace(point, point + edge, count, endpoint=False)
-        for point, edge, count in zip(route, edges, steps)
-    ] + [route[-1:]])
+    def __init__(self, coordinates, distance_miles):
+        points = np.asarray(coordinates)
+        self.min_lon, self.min_lat = points.min(axis=0)
+        self.max_lon, self.max_lat = points.max(axis=0)
+        self.distance_miles = float(distance_miles)
 
-    starts = split[:-1]
-    vectors = np.diff(split, axis=0)
-    lengths = np.linalg.norm(vectors, axis=1)
-    cumulative = np.r_[0, np.cumsum(lengths)]
-    if cumulative[-1] == 0:
-        return []
-    tree = cKDTree(starts + vectors / 2)
-    points = np.asarray(coordinates)
-    min_lon, min_lat = points.min(axis=0)
-    max_lon, max_lat = points.max(axis=0)
-    lat_padding = np.degrees(threshold / EARTH_RADIUS) * 1.01
-    max_abs_lat = min(89.99, max(abs(min_lat), abs(max_lat)) + lat_padding)
-    lon_padding = lat_padding / np.cos(np.radians(max_abs_lat))
-    stations = list(Station.objects.filter(
-        latitude__range=(min_lat - lat_padding, max_lat + lat_padding),
-        longitude__range=(min_lon - lon_padding, max_lon + lon_padding),
-    ))
-    if not stations:
-        return []
-    station_xyz = _xyz([(site.longitude, site.latitude) for site in stations])
-    nearby_segments = tree.query_ball_point(station_xyz, threshold * 1.51)
-    candidates = []
-    for site, point, indices in zip(stations, station_xyz, nearby_segments):
-        if not indices:
-            continue
-        origin = starts[indices]
-        direction = vectors[indices]
-        segment_lengths = lengths[indices]
-        length_squared = segment_lengths ** 2
-        fraction = np.clip(
-            np.einsum("ij,ij->i", point - origin, direction) / np.maximum(length_squared, 1e-12),
-            0, 1,
-        )
-        offset = np.linalg.norm(point - origin - fraction[:, None] * direction, axis=1)
-        nearest = int(np.argmin(offset))
-        if offset[nearest] <= threshold:
-            path_distance = cumulative[indices[nearest]] + fraction[nearest] * segment_lengths[nearest]
-            mile = Decimal(str(path_distance / cumulative[-1] * float(distance_miles))).quantize(Decimal("0.001"))
-            candidates.append(Candidate(mile, site.price, site, float(offset[nearest] / METRES_PER_MILE)))
-    return candidates
+        route = _xyz(points)
+        edges = np.diff(route, axis=0)
+        lengths = np.linalg.norm(edges, axis=1)
+        # Split long edges so midpoint searches stay tight even for sparse polylines.
+        counts = np.maximum(1, np.ceil(lengths / (CORRIDOR_MILES * METRES_PER_MILE)).astype(int))
+        indices = np.repeat(np.arange(len(edges)), counts)
+        subindices = np.arange(len(indices)) - (counts.cumsum() - counts)[indices]
+        self.vectors = edges[indices] / counts[indices, None]
+        self.starts = route[indices] + self.vectors * subindices[:, None]
+        self.lengths = lengths[indices] / counts[indices]
+        self.cumulative = np.r_[0, np.cumsum(self.lengths)]
+        self.half_segment = self.lengths.max() / 2
+        self.tree = cKDTree(self.starts + self.vectors / 2)
+
+    def candidates(self, radius_miles):
+        if self.cumulative[-1] == 0:
+            return []
+        threshold = float(radius_miles) * METRES_PER_MILE
+        lat_padding = np.degrees(threshold / EARTH_RADIUS) * 1.01
+        max_abs_lat = min(89.99, max(abs(self.min_lat), abs(self.max_lat)) + lat_padding)
+        lon_padding = lat_padding / np.cos(np.radians(max_abs_lat))
+        stations = list(Station.objects.filter(
+            latitude__range=(self.min_lat - lat_padding, self.max_lat + lat_padding),
+            longitude__range=(self.min_lon - lon_padding, self.max_lon + lon_padding),
+        ))
+        if not stations:
+            return []
+        points = _xyz([(site.longitude, site.latitude) for site in stations])
+        # The nearest midpoint bounds the distance to the nearest segment. A closer
+        # segment's midpoint cannot lie farther away than that bound + half its length.
+        distances, _ = self.tree.query(points)
+        radii = np.minimum(distances, threshold) + self.half_segment
+        matches = self.tree.query_ball_point(points, radii)
+        candidates = []
+        for site, point, indices in zip(stations, points, matches):
+            if not indices:
+                continue
+            vectors = self.vectors[indices]
+            delta = point - self.starts[indices]
+            fractions = np.clip(np.einsum("ij,ij->i", delta, vectors) /
+                                np.maximum(self.lengths[indices] ** 2, 1e-12), 0, 1)
+            offsets = np.linalg.norm(delta - fractions[:, None] * vectors, axis=1)
+            nearest = int(np.argmin(offsets))
+            if offsets[nearest] <= threshold:
+                index = indices[nearest]
+                along = self.cumulative[index] + fractions[nearest] * self.lengths[index]
+                mile = Decimal(str(along / self.cumulative[-1] * self.distance_miles)).quantize(Decimal("0.001"))
+                candidates.append(Candidate(mile, site.price, site, float(offsets[nearest] / METRES_PER_MILE)))
+        return candidates
