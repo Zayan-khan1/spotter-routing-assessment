@@ -117,22 +117,46 @@
       form.elements.starting_fuel_gallons.value = savedPlan.starting_fuel_gallons;
       showPlan(savedPlan);
     }
+    function requestPlan(body, requestId, cacheOnly = false) {
+      const headers = {'Content-Type': 'application/json', 'X-Route-Request-ID': requestId};
+      if (cacheOnly) headers['X-Route-Cache-Only'] = '1';
+      const signal = cacheOnly ? AbortSignal.timeout(2500) : undefined;
+      return fetch('/api/v1/trips/plan/', {method: 'POST', headers, body, signal});
+    }
+    async function recoverPlan(body, requestId) {
+      status.textContent = 'Connection interrupted. Checking for the result of this request…';
+      for (const delay of [0, 1500, 3500, 7000]) {
+        if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+        try {
+          const response = await requestPlan(body, requestId, true);
+          if (response.ok) return await response.json();
+        } catch {
+          // Only check for an existing result. A new routing request needs another click.
+        }
+      }
+      throw new Error('The connection closed before the route was received. Select Plan route to try again.');
+    }
+    async function loadPlan(body) {
+      const requestId = crypto.randomUUID();
+      let response;
+      let payload;
+      try {
+        response = await requestPlan(body, requestId);
+        payload = await response.text();
+      } catch {
+        return recoverPlan(body, requestId);
+      }
+      const result = JSON.parse(payload);
+      if (!response.ok) throw new Error(result.error || 'Could not plan route.');
+      return result;
+    }
     form.addEventListener('submit', async event => {
       event.preventDefault();
       form.querySelector('button').disabled = true;
       status.textContent = 'Planning route…';
-      routeOptions.hidden = true;
-      layers.clearLayers();
-      stops.replaceChildren();
       try {
-        const response = await fetch('/api/v1/trips/plan/', {
-          method: 'POST',
-          headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify(Object.fromEntries(new FormData(form))),
-        });
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'Could not plan route.');
-        showPlan(result);
+        const body = JSON.stringify(Object.fromEntries(new FormData(form)));
+        showPlan(await loadPlan(body));
       } catch (error) {
         status.textContent = error.message;
       } finally {

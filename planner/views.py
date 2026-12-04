@@ -2,7 +2,7 @@ import hashlib
 import json
 import logging
 from decimal import Decimal, InvalidOperation
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.core.cache import cache
 
@@ -17,6 +17,7 @@ from .planning import compare_routes
 
 logger = logging.getLogger("planner.trips")
 PLAN_TTL_SECONDS = 1800
+RECOVERY_TTL_SECONDS = 60
 
 
 def _location(value):
@@ -64,12 +65,25 @@ def plan_trip(request):
     except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as error:
         return JsonResponse({"error": str(error)}, status=400)
 
-    calls = routing.ProviderCalls()
     key = _plan_key(request, origin, destination, starting_fuel)
+    cache_only = request.headers.get("X-Route-Cache-Only") == "1"
+    recovery_key = None
+    if attempt_id := request.headers.get("X-Route-Request-ID"):
+        try:
+            recovery_key = f"recover:{key}:{UUID(attempt_id).hex}"
+        except ValueError:
+            return JsonResponse({"error": "Invalid route request ID."}, status=400)
+    if cache_only:
+        if recovery_key and (saved_plan := _cached_body(recovery_key)):
+            return HttpResponse(saved_plan, content_type="application/json")
+        return JsonResponse({"error": "The saved route is not ready."}, status=404)
     if cached_plan := _cached_body(key):
         logger.info("Trip plan served from cache external_calls=0")
+        if recovery_key:
+            cache.set(recovery_key, cache.get(key), RECOVERY_TTL_SECONDS)
         return HttpResponse(cached_plan, content_type="application/json")
 
+    calls = routing.ProviderCalls()
     try:
         start, finish = routing.geocode_trip(origin, destination, calls)
         selected, options, comparison_status = compare_routes(start, finish, starting_fuel, calls)
@@ -142,23 +156,19 @@ def plan_trip(request):
     # Encode the large GeoJSON once for subsequent identical requests and map views.
     plan_id = uuid4()
     result["map_url"] = request.build_absolute_uri(reverse("saved-route-map", kwargs={"plan_id": plan_id}))
-    if comparison_status == "provider_budget":
-        # Keep this map available while letting a repeat use the now-cached lookups.
-        result["provider_calls"] = call_count
-        response = _json(result)
-        cache.set(f"map:{plan_id}", response.content, PLAN_TTL_SECONDS)
-        return response
-
     result["provider_calls"] = {"geocoding": 0, "routing": 0, "total": 0}
     warm_response = _json(result)
     cache.set(f"map:{plan_id}", warm_response.content, PLAN_TTL_SECONDS)
-    if not cache.add(key, plan_id, PLAN_TTL_SECONDS):
+    if comparison_status != "provider_budget" and not cache.add(key, plan_id, PLAN_TTL_SECONDS):
         # A concurrent request may have finished first, or its map may have expired.
         existing = _cached_body(key)
         if existing is None:
             cache.set(key, plan_id, PLAN_TTL_SECONDS)
         else:
             result = json.loads(existing)
+            plan_id = cache.get(key, plan_id)
+    if recovery_key:
+        cache.set(recovery_key, plan_id, RECOVERY_TTL_SECONDS)
     result["provider_calls"] = call_count
     return _json(result)
 

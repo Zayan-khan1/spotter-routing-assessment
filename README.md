@@ -113,6 +113,8 @@ The examples above use the imported station matches except for the controlled re
 
 Cold response times depend on provider latency, route length, and how many upstream calls the plan needs. Django compresses GeoJSON responses and saved map pages for clients that accept gzip, keeping the route coordinates intact while reducing transfer size.
 
+If the browser loses its connection while a plan is running, the page briefly checks the cache for the result. Those checks make zero routing-provider calls.
+
 ### Measured performance
 
 The following payload sizes are from a local HTTP test of Dallas to Los Angeles with 50 gallons of starting fuel. The compressed responses decoded to the same content as the uncompressed responses.
