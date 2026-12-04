@@ -75,7 +75,7 @@ class TripAPITests(TestCase):
     def test_cheaper_route_wins_with_two_calls_and_cached_map(self, outbound):
         outbound.side_effect = self.provider_response
         self.add_stations()
-        payload = {"origin": "Dallas, TX", "destination": "Tulsa, OK"}
+        payload = {"origin": "Dallas, TX", "destination": "Tulsa, OK", "starting_fuel_gallons": 50}
         response = self.client.post("/api/v1/trips/plan/", payload, content_type="application/json")
         self.assertEqual(response.status_code, 200, response.content)
         data = response.json()
@@ -102,7 +102,7 @@ class TripAPITests(TestCase):
         self.add_stations()
         Station.objects.filter(opis_id=2).update(latitude=35.20)
         response = self.client.post("/api/v1/trips/plan/", {
-            "origin": "Dallas, TX", "destination": "Tulsa, OK",
+            "origin": "Dallas, TX", "destination": "Tulsa, OK", "starting_fuel_gallons": 50,
         }, content_type="application/json")
         self.assertEqual(response.status_code, 200, response.content)
         data = response.json()
@@ -133,7 +133,7 @@ class TripAPITests(TestCase):
         self.add_stations()
         Station.objects.filter(opis_id=2).delete()
         response = self.client.post("/api/v1/trips/plan/", {
-            "origin": "Dallas, TX", "destination": "Tulsa, OK",
+            "origin": "Dallas, TX", "destination": "Tulsa, OK", "starting_fuel_gallons": 50,
         }, content_type="application/json")
         self.assertEqual(response.status_code, 200, response.content)
         data = response.json()
@@ -154,7 +154,7 @@ class TripAPITests(TestCase):
         outbound.side_effect = self.provider_response
         self.add_stations()
         result = self.client.post("/api/v1/trips/plan/", {
-            "origin": "New Mexico", "destination": "Denver",
+            "origin": "New Mexico", "destination": "Denver", "starting_fuel_gallons": 50,
         }, content_type="application/json").json()
         self.assertEqual(result["provider_calls"], {"geocoding": 1, "routing": 2, "total": 3})
         self.assertEqual(result["route_comparison"]["selected_preference"], "shortest")
@@ -165,7 +165,7 @@ class TripAPITests(TestCase):
     def test_two_uncached_addresses_return_the_same_plan_on_repeat(self, outbound):
         outbound.side_effect = self.provider_response
         self.add_stations()
-        payload = {"origin": "100 Example St, Dallas, TX", "destination": "100 Example St, Tulsa, OK"}
+        payload = {"origin": "100 Example St, Dallas, TX", "destination": "100 Example St, Tulsa, OK", "starting_fuel_gallons": 50}
         first = self.client.post("/api/v1/trips/plan/", payload, content_type="application/json")
         self.assertEqual(first.status_code, 200, first.content)
         data = first.json()
@@ -180,38 +180,11 @@ class TripAPITests(TestCase):
         self.assertEqual(outbound.call_count, 3)
 
     def test_invalid_starting_fuel_rejected_before_provider_call(self):
-        response = self.client.post(
-            "/api/v1/trips/plan/", {"origin": "Dallas, TX", "destination": "Tulsa, OK",
-                                  "starting_fuel_gallons": "NaN"},
-            content_type="application/json",
-        )
-        self.assertEqual(response.status_code, 400)
-
-    @override_settings(ROUTING_API_KEY="test")
-    @patch("planner.routing.requests.request")
-    def test_values_only_starting_fuel_used_and_selects_by_total_cost(self, outbound):
-        def short_route(method, url, **kwargs):
-            response = self.provider_response(method, url, **kwargs)
-            shorter = kwargs["json"]["preference"] == "shortest"
-            summary = response.json.return_value["features"][0]["properties"]["summary"]
-            summary["distance"] = (100 if shorter else 120) * METRES_PER_MILE
-            return response
-
-        outbound.side_effect = short_route
-        self.add_stations()
-        Station.objects.filter(opis_id=1).update(longitude=-96.8, latitude=32.8)
         trip = {"origin": "Dallas, TX", "destination": "Tulsa, OK"}
-        default = self.client.post("/api/v1/trips/plan/", trip, content_type="application/json").json()
-        self.assertEqual(default["total_spent_usd"], "0.00")
-        self.assertEqual(default["fuel_cost_mode"], "full_tank")
-        trip["fuel_cost_mode"] = "all_fuel_used"
-        response = self.client.post("/api/v1/trips/plan/", trip, content_type="application/json")
-        self.assertEqual(response.status_code, 200, response.content)
-        result = response.json()
-        self.assertEqual(result["starting_fuel_price_reference"]["station_id"], 1)
-        self.assertEqual(result["route_comparison"]["selected_preference"], "shortest")
-        self.assertEqual(result["starting_fuel_used_gallons"], 10)
-        self.assertEqual(result["ending_fuel_gallons"], 40)
-        self.assertEqual(result["total_spent_usd"], "0.00")
-        self.assertEqual(result["total_fuel_cost_usd"], "30.00")
-        self.assertEqual(outbound.call_count, 2)
+        for fuel in ({}, {"starting_fuel_gallons": ""}, {"starting_fuel_gallons": "NaN"},
+                     {"starting_fuel_gallons": -1}, {"starting_fuel_gallons": 51}):
+            with self.subTest(fuel=fuel):
+                response = self.client.post("/api/v1/trips/plan/", trip | fuel,
+                                            content_type="application/json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("starting fuel", response.json()["error"].lower())

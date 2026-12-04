@@ -20,16 +20,6 @@ def _xyz(lonlat):
     ])
 
 
-def nearest_priced_station(point):
-    stations = list(Station.objects.filter(latitude__isnull=False, longitude__isnull=False)
-                    .order_by("opis_id").only("opis_id", "name", "city", "state", "price", "longitude", "latitude"))
-    if not stations:
-        return None
-    positions = _xyz([(station.longitude, station.latitude) for station in stations])
-    distances = np.linalg.norm(positions - _xyz([point])[0], axis=1)
-    return stations[int(np.argmin(distances))]
-
-
 class RouteGeometry:
     """Project stations onto the road polyline using an index shared by both searches."""
 

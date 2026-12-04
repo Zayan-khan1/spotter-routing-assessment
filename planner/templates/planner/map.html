@@ -9,25 +9,8 @@
     body { max-width: 70rem; margin: 2rem auto; padding: 0 1rem; color: #142631; font: 16px system-ui, sans-serif; }
     form { display: flex; gap: .75rem; flex-wrap: wrap; align-items: end; }
     label { display: grid; gap: .25rem; }
-    label[hidden] { display: none; }
-    input, select, button { padding: .65rem; font: inherit; }
+    input, button { padding: .65rem; font: inherit; }
     button { background: #14544e; color: white; border: 0; border-radius: .35rem; cursor: pointer; }
-    .fuel-mode-field { display: grid; gap: .25rem; min-width: 0; }
-    .fuel-mode-heading { position: relative; display: flex; align-items: center; gap: .4rem; }
-    .fuel-help-trigger {
-      width: 1.4rem; height: 1.4rem; padding: 0; border: 1px solid #14544e;
-      border-radius: 50%; background: white; color: #14544e; font-size: .85rem; font-weight: bold;
-    }
-    .fuel-help-tooltip {
-      position: absolute; inset: 100% 0 auto; z-index: 1100;
-      margin: 0; padding: .75rem; visibility: hidden;
-      background: #142631; color: white; border-radius: .4rem;
-      box-shadow: 0 4px 12px #14263133; font-size: .875rem; line-height: 1.4;
-    }
-    .fuel-help:not(.dismissed):is(:hover, :focus-within) .fuel-help-tooltip { visibility: visible; }
-    .fuel-help-tooltip dt { font-weight: bold; }
-    .fuel-help-tooltip dd { margin: .15rem 0 .6rem; }
-    .fuel-help-tooltip dd:last-child { margin-bottom: 0; }
     #map { height: 55vh; min-height: 20rem; margin: 1rem 0; background: #eef5f3; }
     #status { min-height: 1.5rem; }
     .optimal-route { color: #14544e; font-size: 1.1em; }
@@ -37,35 +20,13 @@
 <body>
   <h1>Fuel Route Planner</h1>
   <form id="trip">
+    <label>Starting fuel in the truck (gal)<input name="starting_fuel_gallons" aria-describedby="fuel-assumption" type="number" min="0" max="50" step="any" placeholder="Enter 0 to 50 gallons" required></label>
     <label>Origin<input name="origin" placeholder="City, state" required maxlength="220"></label>
     <label>Destination<input name="destination" placeholder="City, state" required maxlength="220"></label>
-    <div class="fuel-mode-field">
-      <div class="fuel-mode-heading">
-        <label for="fuel-cost-mode">Starting fuel assumption</label>
-        <div class="fuel-help">
-          <button class="fuel-help-trigger" type="button" aria-label="Explain the starting fuel assumptions" aria-describedby="fuel-help-tooltip">?</button>
-          <dl class="fuel-help-tooltip" id="fuel-help-tooltip" role="tooltip">
-            <dt>Full tank · purchases only (default)</dt>
-            <dd>Start with 50 gallons and count the fuel you buy during the trip.</dd>
-            <dt>Custom starting fuel · purchases only</dt>
-            <dd>Enter how many gallons you start with. The total covers purchases during the trip.</dd>
-            <dt>Value all fuel used</dt>
-            <dd>Add the value of starting fuel you consume, using the listed price at the closest mapped station to your start. Fuel left on arrival is excluded.</dd>
-          </dl>
-        </div>
-      </div>
-      <select id="fuel-cost-mode" name="fuel_cost_mode" aria-describedby="fuel-assumption">
-        <option value="full_tank">Full tank · purchases only</option>
-        <option value="custom_tank">Custom starting fuel · purchases only</option>
-        <option value="all_fuel_used">Value all fuel used</option>
-      </select>
-    </div>
-    <label hidden>Starting fuel (gal)<input name="starting_fuel_gallons" aria-describedby="fuel-assumption" type="number" min="0" max="50" step="any" value="50" required disabled></label>
     <button>Plan route</button>
   </form>
-  <p id="fuel-assumption">The default starting tank is full (50 gallons). The total only covers fuel purchased during the trip.</p>
+  <p id="fuel-assumption">The total only covers fuel purchased during the trip.</p>
   <p id="status" aria-live="polite">{% if plan_expired %}This map has expired. Plan a new route above.{% endif %}</p>
-  <p id="fuel-cost-breakdown" hidden></p>
   {{ saved_plan|json_script:"saved-plan" }}
   <div id="map" aria-label="Route map"></div>
   <div id="route-options" hidden>
@@ -74,17 +35,6 @@
   </div>
   <h2>Fuel stops</h2>
   <ol id="stops"></ol>
-  <script>
-    const fuelHelp = document.querySelector('.fuel-help');
-    document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && fuelHelp.matches(':hover, :focus-within')) {
-        fuelHelp.classList.add('dismissed');
-      }
-    });
-    for (const eventName of ['pointerenter', 'focusin']) {
-      fuelHelp.addEventListener(eventName, () => fuelHelp.classList.remove('dismissed'));
-    }
-  </script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const map = L.map('map').setView([38, -96], 4);
@@ -98,21 +48,6 @@
     const stops = document.querySelector('#stops');
     const comparison = document.querySelector('#route-comparison');
     const routeOptions = document.querySelector('#route-options');
-    const fuelMode = form.elements.fuel_cost_mode;
-    const startingFuel = form.elements.starting_fuel_gallons;
-    const fuelAssumption = document.querySelector('#fuel-assumption');
-    const breakdown = document.querySelector('#fuel-cost-breakdown');
-
-    function updateFuelMode() {
-      startingFuel.disabled = fuelMode.value === 'full_tank';
-      startingFuel.closest('label').hidden = startingFuel.disabled;
-      fuelAssumption.textContent = {
-        full_tank: 'The truck starts with 50 gallons. The total only covers fuel purchased during the trip.',
-        custom_tank: 'Enter the starting gallons. The total only covers fuel purchased during the trip.',
-        all_fuel_used: 'Starting fuel used is valued at the closest station with a price in the dataset.',
-      }[fuelMode.value];
-    }
-    fuelMode.addEventListener('change', updateFuelMode);
 
     function minutesLabel(minutes) {
       const rounded = Math.round(minutes);
@@ -123,19 +58,7 @@
       stops.replaceChildren();
       const line = L.geoJSON(result.route, {style: {color: '#14544e', weight: 5}}).addTo(layers);
       map.fitBounds(line.getBounds(), {padding: [24, 24]});
-      const includeStartingFuel = result.fuel_cost_mode === 'all_fuel_used';
-      const costLabel = includeStartingFuel
-        ? `$${result.total_fuel_cost_usd} estimated fuel cost`
-        : `$${result.total_spent_usd} spent at fuel stops`;
-      status.textContent = `${result.distance_miles.toFixed(1)} miles · ${minutesLabel(result.duration_minutes)} driving · ${costLabel}`;
-      breakdown.hidden = !includeStartingFuel;
-      const reference = result.starting_fuel_price_reference;
-      if (includeStartingFuel) {
-        const startingCost = reference
-          ? `${result.starting_fuel_used_gallons.toFixed(2)} gal of starting fuel used · $${result.starting_fuel_cost_usd} at ${reference.name} (${reference.city}, ${reference.state}) · $${Number(reference.price_per_gallon_usd).toFixed(2)}/gal`
-          : '0 gal of starting fuel used';
-        breakdown.textContent = `${startingCost} · $${result.total_spent_usd} purchased en route`;
-      }
+      status.textContent = `${result.distance_miles.toFixed(1)} miles · ${minutesLabel(result.duration_minutes)} driving · $${result.total_spent_usd} spent at fuel stops`;
       comparison.replaceChildren();
       const options = result.route_comparison.options;
       routeOptions.hidden = options.length < 2;
@@ -149,8 +72,7 @@
           shortest: option.distance_miles === shortestDistance ? 'Shortest by distance' : 'Distance-focused route',
           fuel_waypoint: 'Fuel-stop alternative',
         };
-        const optionCost = includeStartingFuel ? option.total_fuel_cost_usd : option.total_spent_usd;
-        const cost = option.fuel_feasible ? ` · $${optionCost}` : '';
+        const cost = option.fuel_feasible ? ` · $${option.total_spent_usd}` : '';
         const details = `${labels[option.preference]} · ${option.distance_miles.toFixed(1)} mi · ${minutesLabel(option.duration_minutes)} driving${cost}`;
         if (selected) {
           const highlight = document.createElement('strong');
@@ -190,16 +112,13 @@
       form.elements.origin.value = savedPlan.origin;
       form.elements.destination.value = savedPlan.destination;
       form.elements.starting_fuel_gallons.value = savedPlan.starting_fuel_gallons;
-      fuelMode.value = savedPlan.fuel_cost_mode || (savedPlan.starting_fuel_gallons === 50 ? 'full_tank' : 'custom_tank');
       showPlan(savedPlan);
     }
-    updateFuelMode();
     form.addEventListener('submit', async event => {
       event.preventDefault();
       form.querySelector('button').disabled = true;
       status.textContent = 'Planning route…';
       routeOptions.hidden = true;
-      breakdown.hidden = true;
       layers.clearLayers();
       stops.replaceChildren();
       try {
