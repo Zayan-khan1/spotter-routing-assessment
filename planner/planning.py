@@ -1,5 +1,6 @@
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from itertools import combinations
 
 from django.db.models import Min
 
@@ -46,50 +47,71 @@ def price_route(route, starting_fuel):
     return RoutePlan(route, distance, geometry, stations, purchases, cost, remaining)
 
 
-def promising_fuel_waypoint(plans, starting_fuel):
-    """Rank single-stop side trips before asking for their actual road geometry.
+PAIR_SHORTLIST_PER_ORDER = 12
 
-    The screen models an out-and-back excursion from the base road. Distances
-    and prices from this model never appear in the returned driving plan.
-    """
+
+def estimate_detour(plan, stops, starting_fuel, best_cost):
+    extra = Decimal(0)
+    inserted = []
+    offsets = tuple(Decimal(str(round(site.offset_miles, 3))) for site in stops)
+    for station, offset in zip(stops, offsets):
+        inserted.append(replace(station, mile=station.mile + extra + offset))
+        extra += 2 * offset
+
+    distance = plan.distance + extra
+    min_price = min(site.price for site in (*plan.stations, *stops))
+    cost_floor = max(Decimal(0), distance / MPG - starting_fuel) * min_price
+    if best_cost is not None and cost_floor >= best_cost:
+        return None
+
+    shifted = [
+        replace(site, mile=site.mile + sum(
+            (2 * offset for stop, offset in zip(stops, offsets) if stop.mile < site.mile),
+            Decimal(0),
+        ))
+        for site in plan.stations
+    ]
+    try:
+        purchases, cost, _ = optimize(distance, [*shifted, *inserted], starting_fuel)
+    except NoFuelPlan:
+        return None
+    purchased_ids = {site.station.opis_id for site, _, _ in purchases}
+    if all(stop.station.opis_id in purchased_ids for stop in stops):
+        return cost
+    return None
+
+
+def promising_fuel_waypoints(plans, starting_fuel):
+    """Rank modeled visits before spending one request on real road geometry."""
     floor = Station.objects.filter(latitude__isnull=False, longitude__isnull=False).aggregate(price=Min("price"))["price"]
     if floor is None:
-        return None
+        return ()
     best_cost = min((plan.cost for plan in plans if plan.cost is not None), default=None)
-    best = None
+    best = ()
     for plan in plans:
-        # A single off-route station must be reachable from the base path on
-        # one tank. Every extra mile increases the amount of fuel needed.
         radius = RANGE
         if best_cost is not None:
             affordable_miles = (starting_fuel + best_cost / floor) * MPG
             radius = min(radius, (affordable_miles - plan.distance) / 2)
         if radius <= CORRIDOR_MILES:
             continue
-        on_route_floor = min((site.price for site in plan.stations), default=None)
-        for station in plan.geometry.candidates(radius):
-            if station.offset_miles <= CORRIDOR_MILES:
-                continue
-            offset = Decimal(str(round(station.offset_miles, 3)))
-            extra = 2 * offset
-            distance = plan.distance + extra
-            min_price = min(on_route_floor, station.price) if on_route_floor is not None else station.price
-            cost_floor = max(Decimal(0), distance / MPG - starting_fuel) * min_price
-            if best_cost is not None and cost_floor >= best_cost:
-                continue
-            inserted = replace(station, mile=station.mile + offset)
-            shifted = [replace(site, mile=site.mile + extra) if site.mile > station.mile else site
-                       for site in plan.stations]
-            try:
-                purchases, cost, _ = optimize(distance, [*shifted, inserted], starting_fuel)
-            except NoFuelPlan:
-                continue
-            if best_cost is not None and cost >= best_cost:
-                continue
-            if any(site is inserted for site, _, _ in purchases):
-                best_cost = cost
-                best = inserted.station
-    return (best.longitude, best.latitude) if best is not None else None
+        nearby = [site for site in plan.geometry.candidates(radius) if site.offset_miles > CORRIDOR_MILES]
+        for station in nearby:
+            cost = estimate_detour(plan, (station,), starting_fuel, best_cost)
+            if cost is not None and (best_cost is None or cost < best_cost):
+                best_cost, best = cost, (station,)
+
+        # Keep both cheap stations and stations with little extra driving, even
+        # when neither member can make a valid single-stop detour on its own.
+        cheap = sorted(nearby, key=lambda site: (site.price, site.offset_miles))[:PAIR_SHORTLIST_PER_ORDER]
+        close = sorted(nearby, key=lambda site: (site.offset_miles, site.price))[:PAIR_SHORTLIST_PER_ORDER]
+        shortlist = {site.station.opis_id: site for site in (*cheap, *close)}
+        ordered = sorted(shortlist.values(), key=lambda site: site.mile)
+        for first, second in combinations(ordered, 2):
+            cost = estimate_detour(plan, (first, second), starting_fuel, best_cost)
+            if cost is not None and (best_cost is None or cost < best_cost):
+                best_cost, best = cost, (first, second)
+    return tuple((site.station.longitude, site.station.latitude) for site in best)
 
 
 def compare_routes(start, finish, starting_fuel, calls):
@@ -110,10 +132,10 @@ def compare_routes(start, finish, starting_fuel, calls):
                 options.append(price_route(shortest, starting_fuel))
                 status = "compared"
         if calls.snapshot()["total"] < routing.MAX_PROVIDER_CALLS and all(plan.cost != 0 for plan in options):
-            waypoint = promising_fuel_waypoint(options, starting_fuel)
-            if waypoint:
+            waypoints = promising_fuel_waypoints(options, starting_fuel)
+            if waypoints:
                 try:
-                    route = routing.directions(start, finish, calls, preference="shortest", fuel_waypoint=waypoint)
+                    route = routing.directions(start, finish, calls, preference="shortest", fuel_waypoints=waypoints)
                 except routing.RouteProviderError:
                     pass  # The optional detour cannot invalidate a confirmed baseline.
                 else:

@@ -48,9 +48,10 @@ The response contains the selected route as GeoJSON, distance and estimated driv
 
 ### Choosing a cost-effective route
 
-- **Fuel purchase cost comes first.** The planner evaluates the fastest route first. If that route needs no purchases, $0 is the minimum possible purchase cost, so the search can finish. Otherwise it checks a distance-focused route if the call budget allows and may verify one promising detour through a priced station. It picks the lowest-cost feasible plan among the routes evaluated. Driving time breaks ties among those options. The planner sets no cap on total driving time or trip mileage.
+- **Fuel purchase cost comes first.** The planner evaluates the fastest route first. If that route needs no purchases, $0 is the minimum possible purchase cost, so the search can finish. Otherwise it checks a distance-focused route if the call budget allows and may use one more request to verify a detour through one or two priced stations. It picks the lowest-cost feasible plan among the routes evaluated. Driving time breaks ties among those options. The planner sets no cap on total driving time or trip mileage.
 - **Fuel stops and routes are optimized at different levels.** On each road route, the planner projects nearby stations onto the route and calculates the lowest purchase cost for those fixed station positions. It buys enough to reach a cheaper station within range, or buys up to a full tank, capped by what is needed to reach the destination. A monotonic stack finds the next cheaper station in linear time after sorting. Across routes, the planner compares a limited set of road options, so a cheaper road or station combination may exist outside the search.
-- **The detour estimate decides which route to request.** The shortlist uses straight-line distances, fuel reach, and station prices. A detour can enter the final comparison only after openrouteservice supplies the road geometry and mileage used to recalculate its fuel plan.
+- **The planner screens one- and two-station detours locally.** It estimates added mileage using straight-line distances and tests whether the resulting fuel stops are reachable with the available fuel. It evaluates individual stations and checks pairs drawn from up to 12 of the cheapest candidates and 12 of the closest to each base route. The pair shortlist bounds local computation and can miss other combinations.
+- **One directions call verifies the best estimated detour.** When a promising pair wins the screening step, both station coordinates go into the same request in route order. The planner recalculates reachability, purchase quantities, and total cost using the returned road geometry and mileage. A detour that consumes more fuel than its price savings justify loses to the cheaper feasible plan.
 - **The route is a simplified driving model.** openrouteservice uses its driving-car profile because the brief supplies no truck dimensions or weight. Ordinary fuel stop candidates are stations within half a mile of the returned route. Their positions are projected onto the road, so driveway mileage and access restrictions can affect a real trip. Estimated drive time excludes time spent refueling.
 
 ### Using the supplied fuel data
@@ -80,8 +81,16 @@ Merge any reviewed matches with your coordinate CSV and import the combined file
 
 Locator references: [Ardmore](https://pilotcompany.com/locations/us/ok/ardmore/2450-cooper-dr), [Tulsa](https://pilotcompany.com/locations/us/ok/tulsa/121-n-129th-e-ave), [Joplin #317](https://pilotcompany.com/locations/us/mo/joplin/4500-hwy-43), [Joplin #669](https://pilotcompany.com/locations/us/mo/joplin/11570-hwy-ff), [Springfield](https://pilotcompany.com/locations/us/mo/springfield/4939-w-chestnut-expy), and [Effingham](https://pilotcompany.com/locations/us/il/effingham/1701-w-evergreen-ave).
 
+## Alternatives Considered but Rejected
+
+- **Assume a full starting tank.** This made the form shorter but could change the first reachable stop and understate purchases. The planner now requires the actual starting gallons.
+- **Value the fuel already in the tank at the nearest station's price.** This estimated the value of existing fuel using a price that may differ from what the driver paid. The reported cost now measures purchases during this trip.
+- **Screen only within four miles and require at least $0.50 in estimated savings.** Those thresholds could discard reachable, lower-cost options. The detour screen now uses fuel reach, available prices, and estimated added mileage.
+- **Ask the provider for a road route for each detour.** This would consume the call budget before enough candidates could be compared. The planner ranks candidate detours locally and sends the best one in a single request when the budget allows.
+- **Use placeholder coordinates for stations with unverified locations.** A city center or guessed location could make a fuel stop appear reachable when it is not. Stations without reliable coordinates stay in the imported data and are excluded from fuel planning.
+
 ## Verification
 
-`python manage.py test` covers reachability, purchase quantities, route comparison, request budgets, caching, and serving the saved map. The API tests use mocked provider responses and PostgreSQL station records. The tests do not need an API key.
+`python manage.py test` covers reachability, purchase quantities, route comparison, request budgets, caching, and serving the saved map. A regression test checks that two stops can bridge fuel gaps in one detour request. The API tests use mocked provider responses and PostgreSQL station records. The tests do not need an API key.
 
 Cold response times depend on provider latency, route length, and how many upstream calls the plan needs.

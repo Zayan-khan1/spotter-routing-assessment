@@ -123,10 +123,10 @@ def geocode_trip(origin, destination, calls):
         return start.result(), finish.result()
 
 
-def directions(start, finish, calls, *, preference="fastest", fuel_waypoint=None):
+def directions(start, finish, calls, *, preference="fastest", fuel_waypoints=()):
     # Some city reference points are more than 350 m from a mapped road.
-    waypoints = [start, fuel_waypoint, finish] if fuel_waypoint else [start, finish]
-    radiuses = [3500, 350, 3500] if fuel_waypoint else [3500, 3500]
+    waypoints = [start, *fuel_waypoints, finish]
+    radiuses = [3500, *([350] * len(fuel_waypoints)), 3500]
     payload = {"coordinates": waypoints, "radiuses": radiuses,
                "instructions": False, "preference": preference}
     data = _request(DIRECTIONS_PATH, payload, calls, method="POST")
@@ -141,5 +141,5 @@ def directions(start, finish, calls, *, preference="fastest", fuel_waypoint=None
             raise ValueError
     except (KeyError, IndexError, TypeError, ValueError) as error:
         raise RouteProviderError("The provider returned no driveable route.") from error
-    label = "fuel_waypoint" if fuel_waypoint else preference
+    label = "fuel_waypoint" if fuel_waypoints else preference
     return Route(label, coordinates, distance, duration)

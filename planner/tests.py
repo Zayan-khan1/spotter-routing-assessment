@@ -162,6 +162,37 @@ class TripAPITests(TestCase):
 
     @override_settings(ROUTING_API_KEY="test")
     @patch("planner.routing.requests.request")
+    def test_bridges_two_fuel_gaps_with_one_waypoint_request(self, outbound):
+        def provider_response(method, url, **kwargs):
+            response = self.provider_response(method, url, **kwargs)
+            waypoints = kwargs["json"]["coordinates"][1:-1]
+            feature = response.json.return_value["features"][0]
+            feature["geometry"]["coordinates"] = [[-100, 35], *waypoints, [-90, 35]]
+            feature["properties"]["summary"]["distance"] = (1070 if waypoints else 1060) * METRES_PER_MILE
+            return response
+
+        outbound.side_effect = provider_response
+        self.add_stations()
+        Station.objects.filter(opis_id=1).update(longitude=-98.8, latitude=35.03)
+        Station.objects.filter(opis_id=2).update(longitude=-94.47, latitude=35.03)
+
+        response = self.client.post("/api/v1/trips/plan/", {
+            "origin": "Dallas, TX", "destination": "Tulsa, OK", "starting_fuel_gallons": 20,
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        result = response.json()
+        self.assertEqual(result["route_comparison"]["selected_preference"], "fuel_waypoint")
+        self.assertFalse(result["route_comparison"]["options"][0]["fuel_feasible"])
+        self.assertEqual([stop["station_id"] for stop in result["fuel_stops"]], [1, 2])
+        self.assertEqual(result["distance_miles"], 1070)
+        self.assertEqual(result["provider_calls"]["total"], 3)
+        self.assertEqual(outbound.call_count, 3)
+        payload = outbound.call_args.kwargs["json"]
+        self.assertEqual(payload["coordinates"][1:-1], [(-98.8, 35.03), (-94.47, 35.03)])
+        self.assertEqual(payload["radiuses"], [3500, 350, 350, 3500])
+
+    @override_settings(ROUTING_API_KEY="test")
+    @patch("planner.routing.requests.request")
     def test_two_uncached_addresses_return_the_same_plan_on_repeat(self, outbound):
         outbound.side_effect = self.provider_response
         self.add_stations()
