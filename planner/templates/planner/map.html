@@ -20,9 +20,10 @@
   <form id="trip">
     <label>Origin<input name="origin" placeholder="City, state" required maxlength="220"></label>
     <label>Destination<input name="destination" placeholder="City, state" required maxlength="220"></label>
-    <label>Starting fuel (gal)<input name="starting_fuel_gallons" type="number" min="0" max="50" step="any" value="50" required></label>
+    <label>Starting fuel (gal)<input name="starting_fuel_gallons" aria-describedby="fuel-assumption" type="number" min="0" max="50" step="any" value="50" required></label>
     <button>Plan route</button>
   </form>
+  <p id="fuel-assumption">The default starting tank is full (50 gallons). The total covers fuel purchased during the trip.</p>
   <p id="status" aria-live="polite">{% if plan_expired %}This map has expired. Plan a new route above.{% endif %}</p>
   {{ saved_plan|json_script:"saved-plan" }}
   <div id="map" aria-label="Route map"></div>

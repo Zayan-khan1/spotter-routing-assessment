@@ -1,7 +1,8 @@
 {
   "info": {
     "name": "Spotter Fuel Route Planner",
-    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Starting fuel defaults to a full 50-gallon tank (500 miles at 10 MPG). Set starting_fuel_gallons to any value from 0 to 50 to override it. Total spend covers fuel purchased at stops during the trip."
   },
   "variable": [
     {
@@ -24,7 +25,8 @@
         "body": {
           "mode": "raw",
           "raw": "{\n  \"origin\": \"Oklahoma City, OK\",\n  \"destination\": \"Indianapolis, IN\"\n}"
-        }
+        },
+        "description": "Uses the default full starting tank and demonstrates multiple fuel stops."
       }
     },
     {
@@ -41,7 +43,8 @@
         "body": {
           "mode": "raw",
           "raw": "{\n  \"origin\": \"Oklahoma City, OK\",\n  \"destination\": \"Tulsa, OK\"\n}"
-        }
+        },
+        "description": "Uses the default full starting tank. The route consumes fuel but requires no fuel purchase."
       }
     }
   ]

@@ -36,7 +36,13 @@ curl -sS http://localhost:8000/api/v1/trips/plan/ \
   -d '{"origin":"Oklahoma City, OK","destination":"Indianapolis, IN","starting_fuel_gallons":50}'
 ```
 
-The response contains GeoJSON, distance, gallons consumed, gallons purchased and unit price at each stop, remaining fuel, and total spent in USD. Open the returned `map_url` to display that exact result without another routing call. Map links expire after 30 minutes and are held by the running server process. Omit starting fuel to assume a full 50-gallon tank. The cost is money spent during the trip and excludes the fuel already in the tank. A route up to 500 miles can therefore have a zero purchase cost. Invalid input returns 400, an unresolved address or infeasible fuel plan returns 422, and an unavailable provider returns 502.
+The response contains GeoJSON, distance, gallons consumed, gallons purchased and unit price at each stop, remaining fuel, and total spent in USD. Open the returned `map_url` to display that exact result without another routing call. Map links expire after 30 minutes and are held by the running server process. Invalid input returns 400, an unresolved address or infeasible fuel plan returns 422, and an unavailable provider returns 502.
+
+## Starting fuel and cost
+
+The assignment specifies a 500-mile range and 10 MPG. It leaves the starting fuel open, so the API assumes a full **50-gallon tank** by default (500 ÷ 10). To override that assumption, send `starting_fuel_gallons` between **0 and 50**.
+
+`total_spent_usd` is the amount paid at recommended stops during the trip. It excludes the value of fuel already in the tank. A trip within range of the starting fuel can therefore report **$0.00 spent** even though `fuel_consumed_gallons` is greater than zero.
 
 ## Routing and optimization
 
