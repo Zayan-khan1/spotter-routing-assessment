@@ -95,6 +95,19 @@ Locator references: [Ardmore](https://pilotcompany.com/locations/us/ok/ardmore/2
 
 `python manage.py test` covers reachability, purchase quantities, route comparison, request budgets, caching, and serving the saved map. A regression test checks that two stops can bridge fuel gaps in one detour request. The API tests use mocked provider responses and PostgreSQL station records. The tests do not need an API key.
 
+Both Postman examples were also verified with the live routing provider on a fresh PostgreSQL database using just the six seed coordinates. The Oklahoma City to Indianapolis example returned two fuel stops in three provider calls. The Oklahoma City to Tulsa example needed one call and no fuel stops. Both returned working map links.
+
 Cold response times depend on provider latency, route length, and how many upstream calls the plan needs. Django compresses GeoJSON responses and saved map pages for clients that accept gzip, keeping the route coordinates intact while reducing transfer size.
+
+### Measured performance
+
+The following payload sizes are from a local HTTP test of Dallas to Los Angeles with 50 gallons of starting fuel. The compressed responses decoded to the same content as the uncompressed responses.
+
+| Response | Uncompressed | Gzip | Reduction |
+| --- | ---: | ---: | ---: |
+| Route plan JSON | 314,426 bytes | 91,147 bytes | 71.0% |
+| Saved map HTML | 348,197 bytes | 95,181 bytes | 72.7% |
+
+In a separate live test with city and state inputs, overlapping the first two directions requests reduced one cold Dallas, TX to Los Angeles, CA run from **4.84 seconds to 4.19 seconds**. Both runs returned the same **$290.00** plan in three provider calls. A cached repeat made zero provider calls. The timings reflect that run and vary with provider latency.
 
 With bare-city geocodes for Dallas and Los Angeles already cached and 50 gallons at departure, the updated planner returned **$286.33** for the detour in a live three-directions-call comparison. The previous two-stop search quoted **$287.42** for the same endpoints and fuel.
