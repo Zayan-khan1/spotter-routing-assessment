@@ -223,7 +223,7 @@ class TripAPITests(TestCase):
 
     @override_settings(ROUTING_API_KEY="test")
     @patch("planner.routing.requests.request")
-    def test_two_uncached_addresses_return_the_same_plan_on_repeat(self, outbound):
+    def test_budget_limited_plan_is_upgraded_on_repeat(self, outbound):
         outbound.side_effect = self.provider_response
         self.add_stations()
         payload = {"origin": "100 Example St, Dallas, TX", "destination": "100 Example St, Tulsa, OK", "starting_fuel_gallons": 50}
@@ -233,12 +233,18 @@ class TripAPITests(TestCase):
         self.assertEqual(data["provider_calls"], {"geocoding": 2, "routing": 1, "total": 3})
         self.assertEqual(data["route_comparison"]["status"], "provider_budget")
         self.assertEqual(data["route_comparison"]["selected_preference"], "fastest")
+        self.assertEqual(data["total_spent_usd"], "60.00")
         repeat_payload = {**payload, "starting_fuel_gallons": "50.0"}
         repeat = self.client.post("/api/v1/trips/plan/", repeat_payload, content_type="application/json").json()
-        self.assertEqual(repeat["route_comparison"], data["route_comparison"])
-        self.assertEqual(repeat["total_spent_usd"], data["total_spent_usd"])
-        self.assertEqual(repeat["provider_calls"]["total"], 0)
-        self.assertEqual(outbound.call_count, 3)
+        self.assertEqual(repeat["route_comparison"]["status"], "compared")
+        self.assertEqual(repeat["total_spent_usd"], "20.00")
+        self.assertEqual(repeat["provider_calls"], {"geocoding": 0, "routing": 1, "total": 1})
+        self.assertNotEqual(repeat["map_url"], data["map_url"])
+        self.assertContains(self.client.get(data["map_url"]), '"status": "provider_budget"')
+        cached = self.client.post("/api/v1/trips/plan/", repeat_payload, content_type="application/json").json()
+        self.assertEqual(cached["map_url"], repeat["map_url"])
+        self.assertEqual(cached["provider_calls"]["total"], 0)
+        self.assertEqual(outbound.call_count, 4)
 
     def test_invalid_starting_fuel_rejected_before_provider_call(self):
         trip = {"origin": "Dallas, TX", "destination": "Tulsa, OK"}

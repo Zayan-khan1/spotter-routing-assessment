@@ -28,7 +28,7 @@ def _location(value):
 def _plan_key(request, origin, destination, starting_fuel):
     inputs = (request.scheme, request.get_host(), origin.casefold(), destination.casefold(),
               str(starting_fuel.normalize()))
-    return "trip:v4:" + hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+    return "trip:v5:" + hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
 
 
 def _cached_body(trip_key):
@@ -142,6 +142,13 @@ def plan_trip(request):
     # Encode the large GeoJSON once for subsequent identical requests and map views.
     plan_id = uuid4()
     result["map_url"] = request.build_absolute_uri(reverse("saved-route-map", kwargs={"plan_id": plan_id}))
+    if comparison_status == "provider_budget":
+        # Keep this map available while letting a repeat use the now-cached lookups.
+        result["provider_calls"] = call_count
+        response = _json(result)
+        cache.set(f"map:{plan_id}", response.content, PLAN_TTL_SECONDS)
+        return response
+
     result["provider_calls"] = {"geocoding": 0, "routing": 0, "total": 0}
     warm_response = _json(result)
     cache.set(f"map:{plan_id}", warm_response.content, PLAN_TTL_SECONDS)
