@@ -1,7 +1,10 @@
 from decimal import Decimal as D
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from django.test import TestCase
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+
+from . import routing
 
 from .geometry import METRES_PER_MILE
 from .models import Station
@@ -36,30 +39,100 @@ class FuelPlanTests(TestCase):
 
 
 class TripAPITests(TestCase):
-    @patch("planner.routing.directions")
-    @patch("planner.routing.geocode")
-    def test_returns_geometry_and_purchased_fuel_from_database(self, geocode, directions):
-        geocode.side_effect = {"Example, TX": [-100, 35], "Example, AR": [-90, 35]}.__getitem__
-        directions.return_value = ([[-100, 35], [-95, 35], [-90, 35]], 700 * METRES_PER_MILE)
+    def setUp(self):
+        cache.clear()
+        self.addCleanup(cache.clear)
+
+    @staticmethod
+    def provider_response(method, url, **kwargs):
+        response = Mock()
+        if url.endswith(routing.GEOCODE_PATH):
+            point = [-100, 35] if kwargs["params"]["text"] == "100 Example St, Dallas, TX" else [-90, 35]
+            response.json.return_value = {
+                "features": [{"properties": {"country_a": "USA"}, "geometry": {"coordinates": point}}],
+            }
+        else:
+            waypoint_route = len(kwargs["json"]["coordinates"]) == 3
+            alternative = kwargs["json"]["preference"] == "shortest" or waypoint_route
+            midpoint = kwargs["json"]["coordinates"][1] if waypoint_route else [-95, 35.1 if alternative else 35]
+            coords = [[-100, 35], midpoint, [-90, 35]]
+            response.json.return_value = {"features": [{
+                "geometry": {"coordinates": coords},
+                "properties": {"summary": {"distance": 700 * METRES_PER_MILE,
+                                            "duration": 30500 if alternative else 30000}},
+            }]}
+        return response
+
+    @staticmethod
+    def add_stations():
         fixture = {"name": "Example", "address": "Example address", "city": "Example City",
                    "state": "OK", "rack_id": "1", "coordinate_source": "unit test"}
         Station.objects.create(opis_id=1, **fixture, price=D(3), longitude=-95, latitude=35)
         Station.objects.create(opis_id=2, **fixture, price=D(1), longitude=-95, latitude=35.1)
-        response = self.client.post(
-            "/api/v1/trips/plan/", {"origin": "Example, TX", "destination": "Example, AR"},
-            content_type="application/json",
-        )
+
+    @override_settings(ROUTING_API_KEY="test")
+    @patch("planner.routing.requests.request")
+    def test_cheaper_route_wins_with_two_calls_and_cached_map(self, outbound):
+        outbound.side_effect = self.provider_response
+        self.add_stations()
+        payload = {"origin": "Dallas, TX", "destination": "Tulsa, OK"}
+        response = self.client.post("/api/v1/trips/plan/", payload, content_type="application/json")
         self.assertEqual(response.status_code, 200, response.content)
         data = response.json()
         self.assertEqual(data["route"]["type"], "LineString")
-        self.assertEqual(data["total_spent_usd"], "60.00")
-        self.assertEqual([stop["station_id"] for stop in data["fuel_stops"]], [1])
-        self.assertEqual(geocode.call_count, 2)
-        directions.assert_called_once()
+        self.assertEqual(data["total_spent_usd"], "20.00")
+        self.assertEqual([stop["station_id"] for stop in data["fuel_stops"]], [2])
+        self.assertEqual(data["route_comparison"]["selected_preference"], "shortest")
+        self.assertEqual([option["total_spent_usd"] for option in data["route_comparison"]["options"]],
+                         ["60.00", "20.00"])
+        self.assertEqual(data["provider_calls"], {"geocoding": 0, "routing": 2, "total": 2})
+        self.assertEqual(outbound.call_count, 2)
         map_response = self.client.get(data["map_url"])
         self.assertContains(map_response, 'id="saved-plan"')
-        self.assertContains(map_response, '60.00')
-        directions.assert_called_once()
+        self.assertContains(map_response, '20.00')
+        repeat = self.client.post("/api/v1/trips/plan/", payload, content_type="application/json").json()
+        self.assertEqual(repeat["provider_calls"]["total"], 0)
+        capped = self.client.post("/api/v1/trips/plan/", {**payload, "max_extra_drive_minutes": 5},
+                                  content_type="application/json").json()
+        self.assertEqual(capped["route_comparison"]["selected_preference"], "fastest")
+        self.assertFalse(capped["route_comparison"]["options"][1]["within_time_limit"])
+        self.assertEqual(capped["total_spent_usd"], "60.00")
+        self.assertEqual(outbound.call_count, 2)
+
+    @override_settings(ROUTING_API_KEY="test")
+    @patch("planner.routing.requests.request")
+    def test_prices_a_road_route_through_promising_off_route_station(self, outbound):
+        outbound.side_effect = self.provider_response
+        self.add_stations()
+        Station.objects.filter(opis_id=2).update(latitude=35.03)
+        response = self.client.post("/api/v1/trips/plan/", {
+            "origin": "Dallas, TX", "destination": "Tulsa, OK",
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        self.assertEqual(data["route_comparison"]["selected_preference"], "fuel_waypoint")
+        self.assertEqual([stop["station_id"] for stop in data["fuel_stops"]], [2])
+        self.assertEqual(outbound.call_args.kwargs["json"]["coordinates"][1], (-95.0, 35.03))
+        self.assertEqual(data["provider_calls"]["total"], 2)
+
+    @override_settings(ROUTING_API_KEY="test")
+    @patch("planner.routing.requests.request")
+    def test_address_geocodes_respect_two_and_three_call_budgets(self, outbound):
+        outbound.side_effect = self.provider_response
+        self.add_stations()
+        for destination, calls in [("Tulsa, OK", 2), ("100 Example St, Tulsa, OK", 3)]:
+            with self.subTest(destination=destination):
+                cache.clear()
+                outbound.reset_mock()
+                response = self.client.post("/api/v1/trips/plan/", {
+                    "origin": "100 Example St, Dallas, TX", "destination": destination,
+                }, content_type="application/json")
+                self.assertEqual(response.status_code, 200, response.content)
+                data = response.json()
+                self.assertEqual(data["provider_calls"]["total"], calls)
+                self.assertEqual(data["route_comparison"]["status"], "provider_budget")
+                self.assertEqual(data["route_comparison"]["selected_preference"], "fastest")
+                self.assertEqual(outbound.call_count, calls)
 
     def test_invalid_starting_fuel_rejected_before_provider_call(self):
         response = self.client.post(

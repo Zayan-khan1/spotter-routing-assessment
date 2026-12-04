@@ -1,5 +1,5 @@
 import json
-import math
+import logging
 from decimal import Decimal, InvalidOperation
 from uuid import uuid4
 
@@ -11,8 +11,10 @@ from django.urls import reverse
 from django.views.decorators.http import require_GET, require_POST
 
 from . import routing
-from .geometry import METRES_PER_MILE, route_candidates
-from .optimizer import MPG, NoFuelPlan, optimize
+from .optimizer import MPG
+from .planning import compare_routes
+
+logger = logging.getLogger("planner.trips")
 
 
 def _location(value):
@@ -33,43 +35,66 @@ def plan_trip(request):
         starting_fuel = Decimal(str(body.get("starting_fuel_gallons", 50)))
         if not starting_fuel.is_finite() or not 0 <= starting_fuel <= 50:
             raise ValueError("Starting fuel must be between 0 and 50 gallons.")
+        max_extra_minutes = body.get("max_extra_drive_minutes")
+        if max_extra_minutes is not None and (
+            type(max_extra_minutes) is not int or not 0 <= max_extra_minutes <= 1440
+        ):
+            raise ValueError("Max extra drive minutes must be a whole number between 0 and 1440.")
         if origin.casefold() == destination.casefold():
             raise ValueError("Origin and destination must differ.")
     except (UnicodeDecodeError, json.JSONDecodeError, InvalidOperation, ValueError) as error:
         return JsonResponse({"error": str(error)}, status=400)
 
+    calls = routing.ProviderCalls()
     try:
-        start, finish = routing.geocode_trip(origin, destination)
-        coordinates, distance_metres = routing.directions(start, finish)
+        start, finish = routing.geocode_trip(origin, destination, calls)
+        selected, options, comparison_status = compare_routes(
+            start, finish, starting_fuel, calls, max_extra_minutes=max_extra_minutes,
+        )
     except routing.LocationNotFound as error:
-        return JsonResponse({"error": str(error)}, status=422)
+        return JsonResponse({"error": str(error), "provider_calls": calls.snapshot()}, status=422)
     except routing.RouteProviderError as error:
-        return JsonResponse({"error": str(error)}, status=502)
+        return JsonResponse({"error": str(error), "provider_calls": calls.snapshot()}, status=502)
 
-    if not math.isfinite(distance_metres):
-        return JsonResponse({"error": "The provider returned an invalid route distance."}, status=502)
-
-    distance = (Decimal(str(distance_metres)) / Decimal(str(METRES_PER_MILE))).quantize(Decimal("0.001"))
-    candidates = route_candidates(coordinates, distance)
-    try:
-        purchases, cost, remaining = optimize(distance, candidates, starting_fuel)
-    except NoFuelPlan as error:
+    comparison = {
+        "status": comparison_status,
+        "selected_preference": selected.route.preference if selected else None,
+        "max_extra_drive_minutes": max_extra_minutes,
+        "options": options,
+    }
+    call_count = calls.snapshot()
+    logger.info(
+        "Trip plan status=%s comparison=%s external_calls=%s options=%s",
+        "ok" if selected else "infeasible", comparison_status, call_count["total"],
+        [(option["preference"], option["distance_miles"], option["total_spent_usd"], option["duration_minutes"])
+         for option in options],
+    )
+    if selected is None:
         return JsonResponse({
-            "error": str(error),
-            "distance_miles": float(distance),
-            "candidate_station_count": len(candidates),
+            "error": "No feasible fuel plan within the drive-time limit."
+                     if any(option["fuel_feasible"] for option in options) else options[0]["error"],
+            "distance_miles": options[0]["distance_miles"],
+            "candidate_station_count": options[0]["candidate_station_count"],
+            "route_comparison": comparison,
+            "provider_calls": call_count,
             "note": "A plan can only use stations with imported coordinates.",
         }, status=422)
+
+    distance = selected.distance
+    purchases = selected.purchases
     result = {
         "origin": origin,
         "destination": destination,
         "distance_miles": float(distance),
-        "route": {"type": "LineString", "coordinates": coordinates},
+        "route": {"type": "LineString", "coordinates": selected.route.coordinates},
+        "duration_minutes": round(selected.route.duration_seconds / 60, 1),
+        "route_comparison": comparison,
+        "provider_calls": call_count,
         "starting_fuel_gallons": float(starting_fuel),
         "fuel_consumed_gallons": float(distance / MPG),
-        "ending_fuel_gallons": float(remaining),
+        "ending_fuel_gallons": float(selected.remaining),
         "fuel_purchased_gallons": float(sum(gallons for _, gallons, _ in purchases)),
-        "total_spent_usd": str(cost),
+        "total_spent_usd": str(selected.cost),
         "fuel_stops": [
             {
                 "station_id": item.station.opis_id,

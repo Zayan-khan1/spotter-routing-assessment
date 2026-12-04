@@ -26,7 +26,7 @@
           "mode": "raw",
           "raw": "{\n  \"origin\": \"Oklahoma City, OK\",\n  \"destination\": \"Indianapolis, IN\"\n}"
         },
-        "description": "Uses the default full starting tank and demonstrates multiple fuel stops."
+        "description": "Uses the default full starting tank. Inspect route_comparison, provider_calls and map_url alongside the fuel stops."
       }
     },
     {

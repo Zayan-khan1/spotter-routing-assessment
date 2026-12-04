@@ -20,14 +20,14 @@ def _xyz(lonlat):
     ])
 
 
-def route_candidates(coordinates, distance_miles):
+def route_candidates(coordinates, distance_miles, *, corridor_miles=CORRIDOR_MILES):
     """Project eligible station points onto nearby route segments.
 
     Split sparse segments before indexing their midpoints, so a station beside
     a long straight segment is discoverable even far from the original vertices.
     """
     route = _xyz(coordinates)
-    threshold = CORRIDOR_MILES * METRES_PER_MILE
+    threshold = corridor_miles * METRES_PER_MILE
     edges = np.diff(route, axis=0)
     lengths = np.linalg.norm(edges, axis=1)
     steps = np.maximum(1, np.ceil(lengths / threshold).astype(int))
@@ -46,9 +46,12 @@ def route_candidates(coordinates, distance_miles):
     points = np.asarray(coordinates)
     min_lon, min_lat = points.min(axis=0)
     max_lon, max_lat = points.max(axis=0)
+    lat_padding = np.degrees(threshold / EARTH_RADIUS) * 1.01
+    max_abs_lat = min(89.99, max(abs(min_lat), abs(max_lat)) + lat_padding)
+    lon_padding = lat_padding / np.cos(np.radians(max_abs_lat))
     stations = list(Station.objects.filter(
-        latitude__range=(min_lat - 0.02, max_lat + 0.02),
-        longitude__range=(min_lon - 0.06, max_lon + 0.06),
+        latitude__range=(min_lat - lat_padding, max_lat + lat_padding),
+        longitude__range=(min_lon - lon_padding, max_lon + lon_padding),
     ))
     if not stations:
         return []

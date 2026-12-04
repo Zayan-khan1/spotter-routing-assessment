@@ -8,3 +8,4 @@ fuel-prices-for-be-assessment.csv
 data/*
 !data/.gitkeep
 !data/demo_stations.csv
+!data/us_places.csv.gz

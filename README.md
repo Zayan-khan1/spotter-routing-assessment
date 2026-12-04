@@ -1,6 +1,6 @@
 # Spotter Backend Django Engineer Assessment
 
-A Django API that plans a US driving route and minimizes fuel purchased along it. The map at `/` renders the route geometry and the same fuel stops returned by the API.
+A Django API that compares US driving routes by estimated fuel cost and finds where and how much to refuel on each route. The map at `/` renders the route geometry and the same fuel stops returned by the API.
 
 ## Run locally
 
@@ -36,7 +36,7 @@ curl -sS http://localhost:8000/api/v1/trips/plan/ \
   -d '{"origin":"Oklahoma City, OK","destination":"Indianapolis, IN","starting_fuel_gallons":50}'
 ```
 
-The response contains GeoJSON, distance, gallons consumed, gallons purchased and unit price at each stop, remaining fuel, and total spent in USD. Open the returned `map_url` to display that exact result without another routing call. Map links expire after 30 minutes and are held by the running server process. Invalid input returns 400, an unresolved address or infeasible fuel plan returns 422, and an unavailable provider returns 502.
+The response contains the selected route as GeoJSON, distance and estimated driving time, fuel purchases by stop, remaining fuel, and total spent in USD. `route_comparison` explains the selection and `provider_calls` reports real external requests. Open the returned `map_url` to display that exact result without another routing call. Map links expire after 30 minutes and are held by the running server process. Invalid input returns 400, an unresolved address or infeasible fuel plan returns 422, and an unavailable provider returns 502.
 
 ## Starting fuel and cost
 
@@ -46,9 +46,12 @@ The assignment specifies a 500-mile range and 10 MPG. It leaves the starting fue
 
 ## Routing and optimization
 
-- Cold requests resolve up to two US addresses concurrently and request a single drive route. An hour-long process cache reuses geocodes and routes. Cached endpoints with a new route need one provider call. Map tiles are separate from routing calls.
+- City/state pairs in the bundled [2025 US Census Places Gazetteer](https://www.census.gov/geographies/reference-files/time-series/geo/gazetteer-files.2025.html) resolve locally. Full addresses and unknown places use openrouteservice geocoding. The index uses representative city points, so a street address is the right choice when the exact departure point matters. `scripts/build_place_index.py` reproduces the index from the national places ZIP.
+- When fuel could be needed, the planner prices the fastest route. If one routing call remains, it screens stations within four miles of that route for potential savings or a feasible stop. It asks openrouteservice for a real road route through the most promising station. If no station passes the screen, it requests the shortest-distance route. It selects the lowest estimated dollar cost among feasible routes and uses driving time to break ties. A cheaper option can be slower. The response and map show both figures. Set the optional integer `max_extra_drive_minutes` (0–1,440) to filter out routes that exceed that many minutes over the fastest result. Leave it blank for a cost-first comparison.
+- The hosted [openrouteservice API](https://giscience.github.io/openrouteservice/hosted-api-restrictions) limits its built-in alternative-route search to 100 km, so the planner requests a single additional road route itself for long trips. It reprices the result using the returned geometry and road distance. It does not claim to search every possible road or detour. If the fastest route needs no fuel purchase, it is already optimal for the purchase objective.
+- A cold city/state request uses one or two provider calls. One uncached address plus one local endpoint uses two. Two uncached addresses use three, leaving only the fastest route to price on that first request. Geocodes and route geometries are cached for an hour. A fully cached repeat and a saved map view use zero provider calls. Map tiles are loaded separately by the browser.
 - The import stores station identity and decimal pricing in the configured database. Identical locations sharing an OPIS ID are combined using their lowest listed retail price, and IDs with contradictory locations are reported for review. The CSV is a supplied price snapshot.
-- A bounding-box query and a spatial tree narrow candidate stations to a half-mile corridor. Station locations are projected onto route segments and converted to cumulative route miles.
+- A bounding-box query and a spatial tree find candidate stations. The final plan uses the half-mile corridor along each returned road route. The wider search only selects a possible waypoint for the second routing request. Station locations are projected onto route segments and converted to cumulative route miles.
 - Given those fixed station positions, buy enough to reach the next strictly cheaper station if it is within range. Otherwise fill up, capped by the remaining distance. A monotonic stack finds the next cheaper stop in linear time after sorting. The optimizer enforces 500 miles at 10 MPG on the modeled route. Off-route access mileage, truck-specific road restrictions, and a minimum arrival reserve are outside that model. The response exposes the air-distance offset for each selected stop.
 
 ## Station coordinate coverage
@@ -69,6 +72,6 @@ Locator references: [Ardmore](https://pilotcompany.com/locations/us/ok/ardmore/2
 
 ## Verification
 
-`python manage.py test` runs six tests covering fuel cost, exact-range trips, unreachable gaps, duplicate positions, input validation, and the API flow using a mocked route and database stations. No external services are needed for these tests.
+`python manage.py test` covers reachability, purchase quantities, route comparison, request budgets, caching, and serving the saved map. The API tests use mocked provider responses and PostgreSQL station records. The tests do not need an API key.
 
-Live smoke tests with openrouteservice included Oklahoma City–Indianapolis, Dallas–Chicago, Atlanta–Boston, and Los Angeles–Phoenix. Cold requests used three provider calls. Repeating an identical request used zero provider calls; the map link also uses zero. The timing depends on provider latency and the size of the returned route.
+The duration estimate comes from openrouteservice. It excludes refueling time, and fuel costs use the supplied price snapshot. Cold response times depend on provider latency and route length.
