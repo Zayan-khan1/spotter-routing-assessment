@@ -4,23 +4,28 @@ A Django API that plans a US driving route and minimizes fuel purchased along it
 
 ## Run locally
 
-Python 3.12 and Django 6.1.4. Docker Compose runs Django and PostgreSQL together. Keep the assessment price CSV locally. It is not bundled with the source.
+Use Python 3.12 and a virtual environment. SQLite is the default and requires no database setup. Place the assessment CSV in the repository root.
 
 1. Create a free openrouteservice key at [HeiGIT](https://account.heigit.org/).
 2. Copy `.env.example` to `.env` and set `ROUTING_API_KEY`.
 3. Run:
 
    ```sh
-   docker compose up --build -d
-   cp fuel-prices-for-be-assessment.csv data/
-   docker compose run --rm --no-deps -v "./data:/data" web python manage.py \
-     enrich_stations /data/fuel-prices-for-be-assessment.csv /data/chain_coordinates.csv \
-     --seed /data/demo_stations.csv
-   docker compose exec web python manage.py import_stations \
-     /data/fuel-prices-for-be-assessment.csv --coordinates /data/chain_coordinates.csv
+   python3 -m venv .venv
+   . .venv/bin/activate
+   python -m pip install -r requirements.txt
+   set -a
+   . ./.env
+   set +a
+   python manage.py migrate
+   python manage.py enrich_stations fuel-prices-for-be-assessment.csv data/chain_coordinates.csv --seed data/demo_stations.csv
+   python manage.py import_stations fuel-prices-for-be-assessment.csv --coordinates data/chain_coordinates.csv
+   python manage.py runserver
    ```
 
-Without Docker, install `requirements.txt` in a Python virtual environment, export `ROUTING_API_KEY`, then run `python manage.py migrate` and the same import command with local paths. SQLite is the default in this mode. Start the development server with `python manage.py runserver`.
+Open the map at `http://localhost:8000/`. After the data is imported, you can restart the app without rerunning the enrichment or import.
+
+To use an existing PostgreSQL database, set `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` before running migrations and importing stations.
 
 ## API
 
@@ -37,7 +42,7 @@ The response contains GeoJSON, distance, gallons consumed, gallons purchased and
 ## Routing and optimization
 
 - Cold requests resolve up to two US addresses concurrently and request a single drive route. An hour-long process cache reuses geocodes and routes. Cached endpoints with a new route need one provider call. Map tiles are separate from routing calls.
-- The import stores station identity and decimal pricing in PostgreSQL. Identical locations sharing an OPIS ID are combined using their lowest listed retail price, and IDs with contradictory locations are reported for review. The CSV is a supplied price snapshot.
+- The import stores station identity and decimal pricing in the configured database. Identical locations sharing an OPIS ID are combined using their lowest listed retail price, and IDs with contradictory locations are reported for review. The CSV is a supplied price snapshot.
 - A bounding-box query and a spatial tree narrow candidate stations to a half-mile corridor. Station locations are projected onto route segments and converted to cumulative route miles.
 - Given those fixed station positions, buy enough to reach the next strictly cheaper station if it is within range. Otherwise fill up, capped by the remaining distance. A monotonic stack finds the next cheaper stop in linear time after sorting. The optimizer enforces 500 miles at 10 MPG on the modeled route. Off-route access mileage, truck-specific road restrictions, and a minimum arrival reserve are outside that model. The response exposes the air-distance offset for each selected stop.
 
@@ -45,7 +50,7 @@ The response contains GeoJSON, distance, gallons consumed, gallons purchased and
 
 The assessment CSV has no coordinates, and most addresses use interstate exits or intersections. The included `data/demo_stations.csv` contains six locations matched by Pilot/Flying J store number and city against the operator's public locator. Prices come entirely from the supplied CSV. The recommended `enrich_stations` command expands coverage by matching the supplied CSV against [All The Places](https://www.alltheplaces.xyz/). It joins four public chain directories on brand, store number, city and state, rejects ambiguous matches, and keeps the operator-verified seed records. One live run produced 1,493 matches across 44 states. The import retains unlocated records and excludes them from planning. If a route has a gap in dataset coverage, it returns an infeasible result and candidate count rather than inventing a location.
 
-If the public feeds are temporarily unavailable, the six verified seed rows are enough to demonstrate the Oklahoma City–Indianapolis corridor. Pass `--coordinates /data/demo_stations.csv` to the import command.
+If the public feeds are temporarily unavailable, the six verified seed rows are enough to demonstrate the Oklahoma City–Indianapolis corridor. Pass `--coordinates data/demo_stations.csv` to the import command.
 
 To widen coverage, use a coordinate file with columns `opis_id,latitude,longitude,source`. For conventional street addresses, an optional command imports exact matches from the [US Census batch geocoder](https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html/):
 
