@@ -4,11 +4,12 @@ A Django API that plans a US driving route and minimizes fuel purchased along it
 
 ## Run locally
 
-Use Python 3.12 and a virtual environment. SQLite is the default and requires no database setup. Place the assessment CSV in the repository root.
+Use Python 3.12, a virtual environment, and a running PostgreSQL instance. Place the assessment CSV in the repository root.
 
 1. Create a free openrouteservice key at [HeiGIT](https://account.heigit.org/).
-2. Copy `.env.example` to `.env` and set `ROUTING_API_KEY`.
-3. Run:
+2. Create an empty PostgreSQL database for the app, for example `createdb -h 127.0.0.1 -U your_postgres_user fuelroute`. The configured database role must be able to run migrations. To run Django's tests, it also needs permission to create a test database.
+3. Copy `.env.example` to `.env`. Set `ROUTING_API_KEY` and the PostgreSQL connection values.
+4. Run:
 
    ```sh
    python3 -m venv .venv
@@ -24,8 +25,6 @@ Use Python 3.12 and a virtual environment. SQLite is the default and requires no
    ```
 
 Open the map at `http://localhost:8000/`. After the data is imported, you can restart the app without rerunning the enrichment or import.
-
-To use an existing PostgreSQL database, set `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_DB`, `POSTGRES_USER`, and `POSTGRES_PASSWORD` before running migrations and importing stations.
 
 ## API
 
