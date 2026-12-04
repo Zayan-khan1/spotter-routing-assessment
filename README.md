@@ -97,6 +97,20 @@ Locator references: [Ardmore](https://pilotcompany.com/locations/us/ok/ardmore/2
 
 Both Postman examples were also verified with the live routing provider on a fresh PostgreSQL database using just the six seed coordinates. The Oklahoma City to Indianapolis example returned two fuel stops in three provider calls. The Oklahoma City to Tulsa example needed one call and no fuel stops. Both returned working map links.
 
+### Testing and iteration
+
+Each row compares the same trip and starting fuel before and after the change. The tested starting gallons are included because they affect both reachability and cost. Bare city names and city-and-state inputs can resolve to different coordinates.
+
+| Test case | What the first test showed | Change and retest |
+| --- | --- | --- |
+| Dallas, TX to Atlanta, GA with 10 gallons | The two initial road routes had no feasible fuel plan. | Broadened station screening beyond the initial four-mile search. The live retest found a feasible **$205.77** detour in three provider calls. |
+| Dallas, TX to Atlanta, GA with 20 gallons | The best initial plan cost **$175.02**. | The wider detour search found a **$169.64** plan with one additional directions call, staying within three calls total. |
+| Two fuel gaps in a controlled route fixture | The initial route was infeasible and either detour station alone left a gap. | Evaluated the stations as a pair. In the automated test, one directions request through both waypoints produced a feasible plan with two fuel stops and three provider calls total. |
+| Dallas to Los Angeles with 50 gallons and both locations already resolved | The two-waypoint search returned **$287.42**. | Added a local check for a third station along a forward detour. The live retest verified **$286.33** using three directions calls. |
+| The same Dallas to Los Angeles inputs with a cold cache | Two location lookups left room for one road route at **$291.49**. The trip cache then kept serving that initial quote. | Kept the initial map available and let a repeat compare alternatives using the cached lookups. The live retest returned **$286.33** in two calls, then returned that result again with zero calls. |
+
+The examples above use the imported station matches except for the controlled regression fixture. The separate six-coordinate setup check confirms the repository's demo procedure with the smaller seed dataset.
+
 Cold response times depend on provider latency, route length, and how many upstream calls the plan needs. Django compresses GeoJSON responses and saved map pages for clients that accept gzip, keeping the route coordinates intact while reducing transfer size.
 
 ### Measured performance
@@ -108,6 +122,4 @@ The following payload sizes are from a local HTTP test of Dallas to Los Angeles 
 | Route plan JSON | 314,426 bytes | 91,147 bytes | 71.0% |
 | Saved map HTML | 348,197 bytes | 95,181 bytes | 72.7% |
 
-In a separate live test with city and state inputs, overlapping the first two directions requests reduced one cold Dallas, TX to Los Angeles, CA run from **4.84 seconds to 4.19 seconds**. Both runs returned the same **$290.00** plan in three provider calls. A cached repeat made zero provider calls. The timings reflect that run and vary with provider latency.
-
-With bare-city geocodes for Dallas and Los Angeles already cached and 50 gallons at departure, the updated planner returned **$286.33** for the detour in a live three-directions-call comparison. The previous two-stop search quoted **$287.42** for the same endpoints and fuel.
+In a separate live test with city and state inputs and 50 starting gallons, overlapping the first two directions requests reduced one cold Dallas, TX to Los Angeles, CA run from **4.84 seconds to 4.19 seconds**. Both runs returned the same **$290.00** plan in three provider calls. A cached repeat made zero provider calls. The timings reflect that run and vary with provider latency.
