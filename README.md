@@ -95,6 +95,6 @@ Locator references: [Ardmore](https://pilotcompany.com/locations/us/ok/ardmore/2
 
 `python manage.py test` covers reachability, purchase quantities, route comparison, request budgets, caching, and serving the saved map. A regression test checks that two stops can bridge fuel gaps in one detour request. The API tests use mocked provider responses and PostgreSQL station records. The tests do not need an API key.
 
-Cold response times depend on provider latency, route length, and how many upstream calls the plan needs.
+Cold response times depend on provider latency, route length, and how many upstream calls the plan needs. Django compresses GeoJSON responses and saved map pages for clients that accept gzip, keeping the route coordinates intact while reducing transfer size.
 
 With bare-city geocodes for Dallas and Los Angeles already cached and 50 gallons at departure, the updated planner returned **$286.33** for the detour in a live three-directions-call comparison. The previous two-stop search quoted **$287.42** for the same endpoints and fuel.

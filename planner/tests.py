@@ -1,4 +1,5 @@
 from decimal import Decimal as D
+from gzip import decompress
 from threading import Barrier
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -101,6 +102,9 @@ class TripAPITests(TestCase):
         map_response = self.client.get(data["map_url"])
         self.assertContains(map_response, 'id="saved-plan"')
         self.assertContains(map_response, '20.00')
+        compressed = self.client.get(data["map_url"], headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(compressed.headers["Content-Encoding"], "gzip")
+        self.assertEqual(decompress(compressed.content), map_response.content)
         repeat = self.client.post("/api/v1/trips/plan/", payload, content_type="application/json").json()
         self.assertEqual(repeat["provider_calls"]["total"], 0)
         self.assertEqual(repeat["map_url"], data["map_url"])
