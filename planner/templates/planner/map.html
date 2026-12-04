@@ -121,7 +121,7 @@
       const headers = {'Content-Type': 'application/json', 'X-Route-Request-ID': requestId};
       if (cacheOnly) headers['X-Route-Cache-Only'] = cacheOnly;
       const signal = cacheOnly ? AbortSignal.timeout(2500) : undefined;
-      return fetch('/api/v1/trips/plan/', {method: 'POST', headers, body, signal});
+      return fetch('/api/v1/trips/plan/?details=1', {method: 'POST', headers, body, signal});
     }
     async function recoverPlan(body, requestId) {
       status.textContent = 'Connection interrupted. Checking for the result of this request…';

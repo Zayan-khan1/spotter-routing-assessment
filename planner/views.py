@@ -42,6 +42,22 @@ def _json(data):
     return JsonResponse(data, json_dumps_params={"separators": (",", ":")})
 
 
+def _plan_result(request, result):
+    if request.GET.get("details") == "1":
+        if isinstance(result, bytes):
+            return HttpResponse(result, content_type="application/json")
+        return _json(result)
+    if isinstance(result, bytes):
+        result = json.loads(result)
+    stop_fields = ("name", "city", "state", "latitude", "longitude", "gallons_to_buy",
+                   "price_per_gallon_usd", "cost_usd")
+    return _json({
+        "map_url": result["map_url"],
+        "total_spent_usd": result["total_spent_usd"],
+        "fuel_stops": [{field: stop[field] for field in stop_fields} for stop in result["fuel_stops"]],
+    })
+
+
 @require_POST
 def plan_trip(request):
     try:
@@ -79,13 +95,13 @@ def plan_trip(request):
         return JsonResponse({"error": "The initial route is not ready."}, status=404)
     if cache_only == "1":
         if recovery_key and (saved_plan := _cached_body(recovery_key)):
-            return HttpResponse(saved_plan, content_type="application/json")
+            return _plan_result(request, saved_plan)
         return JsonResponse({"error": "The saved route is not ready."}, status=404)
     if cached_plan := _cached_body(key):
         logger.info("Trip plan served from cache external_calls=0")
         if recovery_key:
             cache.set(recovery_key, cache.get(key), RECOVERY_TTL_SECONDS)
-        return HttpResponse(cached_plan, content_type="application/json")
+        return _plan_result(request, cached_plan)
 
     calls = routing.ProviderCalls()
     try:
@@ -180,7 +196,7 @@ def plan_trip(request):
     if recovery_key:
         cache.set(recovery_key, plan_id, RECOVERY_TTL_SECONDS)
     result["provider_calls"] = call_count
-    return _json(result)
+    return _plan_result(request, result)
 
 
 @require_GET

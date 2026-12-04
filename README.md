@@ -36,7 +36,7 @@ curl -sS http://localhost:8000/api/v1/trips/plan/ \
   -d '{"origin":"Oklahoma City, OK","destination":"Indianapolis, IN","starting_fuel_gallons":50}'
 ```
 
-The response contains the selected route as GeoJSON, distance and estimated driving time, fuel purchases by stop, remaining fuel, and total spent in USD. `route_comparison` explains the selection and `provider_calls` reports real external requests. Open the returned `map_url` to display that exact result without another routing call. Map links expire after 30 minutes and are held by the running server process. Invalid input returns 400, an unresolved address or infeasible fuel plan returns 422, and an unavailable provider returns 502.
+The default response returns `map_url`, the recommended `fuel_stops` with prices and purchase quantities, and `total_spent_usd`. Open the map link to see the selected route and stops. For the GeoJSON line, estimated driving time, fuel remaining, route comparison, and provider call counts, use `/api/v1/trips/plan/?details=1`. Both formats use the same planning cache. Map links expire after 30 minutes. Invalid input returns 400, an unresolved address or infeasible fuel plan returns 422, and an unavailable provider returns 502.
 
 ## Design Decisions & Assumptions
 
