@@ -112,22 +112,34 @@ class TripAPITests(TestCase):
 
     @override_settings(ROUTING_API_KEY="test")
     @patch("planner.routing.requests.request")
-    def test_address_geocodes_respect_two_and_three_call_budgets(self, outbound):
+    def test_state_name_leaves_room_for_a_fuel_cost_comparison(self, outbound):
         outbound.side_effect = self.provider_response
         self.add_stations()
-        for destination, calls in [("Tulsa, OK", 2), ("100 Example St, Tulsa, OK", 3)]:
-            with self.subTest(destination=destination):
-                cache.clear()
-                outbound.reset_mock()
-                response = self.client.post("/api/v1/trips/plan/", {
-                    "origin": "100 Example St, Dallas, TX", "destination": destination,
-                }, content_type="application/json")
-                self.assertEqual(response.status_code, 200, response.content)
-                data = response.json()
-                self.assertEqual(data["provider_calls"]["total"], calls)
-                self.assertEqual(data["route_comparison"]["status"], "provider_budget")
-                self.assertEqual(data["route_comparison"]["selected_preference"], "fastest")
-                self.assertEqual(outbound.call_count, calls)
+        result = self.client.post("/api/v1/trips/plan/", {
+            "origin": "New Mexico", "destination": "Denver",
+        }, content_type="application/json").json()
+        self.assertEqual(result["provider_calls"], {"geocoding": 1, "routing": 2, "total": 3})
+        self.assertEqual(result["route_comparison"]["selected_preference"], "shortest")
+        self.assertEqual(result["total_spent_usd"], "20.00")
+
+    @override_settings(ROUTING_API_KEY="test")
+    @patch("planner.routing.requests.request")
+    def test_two_uncached_addresses_return_the_same_plan_on_repeat(self, outbound):
+        outbound.side_effect = self.provider_response
+        self.add_stations()
+        payload = {"origin": "100 Example St, Dallas, TX", "destination": "100 Example St, Tulsa, OK"}
+        first = self.client.post("/api/v1/trips/plan/", payload, content_type="application/json")
+        self.assertEqual(first.status_code, 200, first.content)
+        data = first.json()
+        self.assertEqual(data["provider_calls"], {"geocoding": 2, "routing": 1, "total": 3})
+        self.assertEqual(data["route_comparison"]["status"], "provider_budget")
+        self.assertEqual(data["route_comparison"]["selected_preference"], "fastest")
+        repeat_payload = {**payload, "starting_fuel_gallons": "50.0"}
+        repeat = self.client.post("/api/v1/trips/plan/", repeat_payload, content_type="application/json").json()
+        self.assertEqual(repeat["route_comparison"], data["route_comparison"])
+        self.assertEqual(repeat["total_spent_usd"], data["total_spent_usd"])
+        self.assertEqual(repeat["provider_calls"]["total"], 0)
+        self.assertEqual(outbound.call_count, 3)
 
     def test_invalid_starting_fuel_rejected_before_provider_call(self):
         response = self.client.post(

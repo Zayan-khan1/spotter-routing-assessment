@@ -9,3 +9,4 @@ data/*
 !data/.gitkeep
 !data/demo_stations.csv
 !data/us_places.csv.gz
+!data/us_states.csv

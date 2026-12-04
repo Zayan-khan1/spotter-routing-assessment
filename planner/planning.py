@@ -81,9 +81,8 @@ def compare_routes(start, finish, starting_fuel, calls):
     options = [fastest]
     if fastest.cost == 0:
         comparison_status = "zero_cost_on_fastest"
-    elif calls.snapshot()["total"] >= 2:
-        # Leave the normal budget at two. Only two uncached geocodes can raise
-        # the baseline request to three; they never trigger another route call.
+    elif calls.snapshot()["total"] >= 3:
+        # Two uncached geocodes plus the primary route leave no room for an alternative.
         comparison_status = "provider_budget"
     else:
         station = promising_fuel_waypoint(fastest, starting_fuel)

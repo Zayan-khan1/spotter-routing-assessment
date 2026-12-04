@@ -13,6 +13,7 @@
     button { background: #14544e; color: white; border: 0; border-radius: .35rem; cursor: pointer; }
     #map { height: 55vh; min-height: 20rem; margin: 1rem 0; background: #eef5f3; }
     #status { min-height: 1.5rem; }
+    .optimal-route { color: #14544e; font-size: 1.1em; }
   </style>
 </head>
 <body>
@@ -62,9 +63,17 @@
       for (const option of result.route_comparison.options) {
         const item = document.createElement('li');
         const cost = option.fuel_feasible ? `$${option.total_spent_usd}` : 'No feasible fuel plan';
-        const selected = option.preference === result.route_comparison.selected_preference ? ' (selected)' : '';
+        const selected = option.preference === result.route_comparison.selected_preference;
         const label = {fastest: 'Fastest', shortest: 'Shortest', fuel_waypoint: 'Fuel-stop alternative'}[option.preference];
-        item.textContent = `${label}${selected} · ${minutesLabel(option.duration_minutes)} driving · ${cost}`;
+        const details = `${label} · ${minutesLabel(option.duration_minutes)} driving · ${cost}`;
+        if (selected) {
+          const highlight = document.createElement('strong');
+          highlight.className = 'optimal-route';
+          highlight.textContent = `Optimal (lowest fuel cost) · ${details}`;
+          item.append(highlight);
+        } else {
+          item.textContent = details;
+        }
         comparison.append(item);
       }
       result.fuel_stops.forEach((stop, index) => {

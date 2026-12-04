@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 from decimal import Decimal, InvalidOperation
@@ -15,12 +16,26 @@ from .optimizer import MPG
 from .planning import compare_routes
 
 logger = logging.getLogger("planner.trips")
+PLAN_TTL_SECONDS = 1800
 
 
 def _location(value):
     if not isinstance(value, str) or not value.strip() or len(value) > 220:
         raise ValueError("Origin and destination must be US addresses or city/state strings.")
     return value.strip()
+
+
+def _plan_key(origin, destination, starting_fuel):
+    inputs = (origin.casefold(), destination.casefold(), str(starting_fuel.normalize()))
+    return "trip:" + hashlib.sha256(json.dumps(inputs).encode()).hexdigest()
+
+
+def _plan_response(request, plan, provider_calls):
+    result = {**plan, "provider_calls": provider_calls}
+    plan_id = uuid4()
+    cache.set(f"map:{plan_id}", result, PLAN_TTL_SECONDS)
+    result["map_url"] = request.build_absolute_uri(reverse("saved-route-map", kwargs={"plan_id": plan_id}))
+    return JsonResponse(result)
 
 
 @require_POST
@@ -41,6 +56,11 @@ def plan_trip(request):
         return JsonResponse({"error": str(error)}, status=400)
 
     calls = routing.ProviderCalls()
+    key = _plan_key(origin, destination, starting_fuel)
+    if cached_plan := cache.get(key):
+        logger.info("Trip plan served from cache external_calls=0")
+        return _plan_response(request, cached_plan, calls.snapshot())
+
     try:
         start, finish = routing.geocode_trip(origin, destination, calls)
         selected, options, comparison_status = compare_routes(start, finish, starting_fuel, calls)
@@ -80,7 +100,6 @@ def plan_trip(request):
         "route": {"type": "LineString", "coordinates": selected.route.coordinates},
         "duration_minutes": round(selected.route.duration_seconds / 60, 1),
         "route_comparison": comparison,
-        "provider_calls": call_count,
         "starting_fuel_gallons": float(starting_fuel),
         "fuel_consumed_gallons": float(distance / MPG),
         "ending_fuel_gallons": float(selected.remaining),
@@ -111,10 +130,10 @@ def plan_trip(request):
             "starting_fuel_cost_included": False,
         },
     }
-    plan_id = uuid4()
-    cache.set(f"map:{plan_id}", result, 1800)
-    result["map_url"] = request.build_absolute_uri(reverse("saved-route-map", kwargs={"plan_id": plan_id}))
-    return JsonResponse(result)
+    # If two requests finish together, reuse the first completed comparison.
+    if not cache.add(key, result, PLAN_TTL_SECONDS):
+        result = cache.get(key, result)
+    return _plan_response(request, result, call_count)
 
 
 @require_GET
