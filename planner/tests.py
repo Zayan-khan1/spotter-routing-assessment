@@ -58,6 +58,7 @@ class TripAPITests(TestCase):
     @staticmethod
     def provider_response(method, url, **kwargs):
         response = Mock()
+        response.is_redirect = False
         if url.endswith(routing.GEOCODE_PATH):
             point = [-100, 35] if kwargs["params"]["text"] == "100 Example St, Dallas, TX" else [-90, 35]
             response.json.return_value = {

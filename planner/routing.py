@@ -62,8 +62,11 @@ def _fetch(path, payload, method):
         response = requests.request(
             method, BASE_URL + path,
             headers={"Authorization": settings.ROUTING_API_KEY}, timeout=(3, 12),
+            allow_redirects=False,
             **({"params": payload} if method == "GET" else {"json": payload}),
         )
+        if response.is_redirect:
+            raise RouteProviderError("The routing provider redirected the request.")
         response.raise_for_status()
         return response.json()
     except (requests.RequestException, ValueError) as error:

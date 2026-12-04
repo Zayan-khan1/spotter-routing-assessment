@@ -2,6 +2,8 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from threading import Event
 from unittest.mock import patch
 
+from requests import Response
+
 from django.core.cache import cache
 from django.test import SimpleTestCase, override_settings
 
@@ -25,6 +27,24 @@ class SharedRequestTests(SimpleTestCase):
     def setUp(self):
         cache.clear()
         self.addCleanup(cache.clear)
+
+    @patch("planner.routing.requests.request")
+    def test_redirects_do_not_add_provider_requests(self, outbound):
+        redirect = Response()
+        redirect.status_code = 307
+        redirect.headers["Location"] = "/another-endpoint"
+        outbound.return_value = redirect
+        calls = routing.ProviderCalls()
+
+        for index in range(3):
+            with self.assertRaisesRegex(routing.RouteProviderError, "redirected"):
+                routing._request(routing.GEOCODE_PATH, {"text": f"example-{index}"}, calls)
+        with self.assertRaisesRegex(routing.RouteProviderError, "budget"):
+            routing._request(routing.GEOCODE_PATH, {"text": "fourth-lookup"}, calls)
+
+        self.assertEqual(outbound.call_count, 3)
+        self.assertEqual(calls.snapshot()["total"], 3)
+        self.assertTrue(all(call.kwargs["allow_redirects"] is False for call in outbound.call_args_list))
 
     def test_inflight_requests_share_success_and_failure(self):
         for fail in (False, True):
