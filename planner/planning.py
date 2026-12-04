@@ -73,7 +73,22 @@ def promising_fuel_waypoint(plan, starting_fuel):
         score = (cost, offset)
         if best is None or score < best[0]:
             best = (score, station)
-    return best[1] if best else None
+    if best is None:
+        return None
+    station = best[1].station
+    return (station.longitude, station.latitude)
+
+
+def try_fuel_detour(start, finish, plan, starting_fuel, calls):
+    waypoint = promising_fuel_waypoint(plan, starting_fuel)
+    if waypoint is None:
+        return None
+    try:
+        route = routing.directions(start, finish, calls, preference="shortest", fuel_waypoint=waypoint)
+    except routing.RouteProviderError:
+        return None
+    repaired = price_route(route, starting_fuel)
+    return repaired if repaired.cost is not None else None
 
 
 def compare_routes(start, finish, starting_fuel, calls):
@@ -81,15 +96,14 @@ def compare_routes(start, finish, starting_fuel, calls):
     options = [fastest]
     if fastest.cost == 0:
         comparison_status = "zero_cost_on_fastest"
-    elif calls.snapshot()["total"] >= 3:
+    elif calls.snapshot()["total"] >= routing.MAX_PROVIDER_CALLS:
         # Two uncached geocodes plus the primary route leave no room for an alternative.
         comparison_status = "provider_budget"
     else:
-        station = promising_fuel_waypoint(fastest, starting_fuel)
+        waypoint = promising_fuel_waypoint(fastest, starting_fuel)
         try:
-            if station:
-                point = (station.station.longitude, station.station.latitude)
-                alternative = routing.directions(start, finish, calls, fuel_waypoint=point)
+            if waypoint:
+                alternative = routing.directions(start, finish, calls, fuel_waypoint=waypoint)
             else:
                 alternative = routing.directions(start, finish, calls, preference="shortest")
         except routing.RouteProviderError:
@@ -98,8 +112,14 @@ def compare_routes(start, finish, starting_fuel, calls):
             if alternative.coordinates == fastest.route.coordinates and alternative.distance_metres == fastest.route.distance_metres:
                 comparison_status = "same_path"
             else:
-                options.append(price_route(alternative, starting_fuel))
+                alternative_plan = price_route(alternative, starting_fuel)
+                options.append(alternative_plan)
                 comparison_status = "compared"
+                if (alternative.preference == "shortest" and alternative_plan.cost is None
+                        and calls.snapshot()["total"] < routing.MAX_PROVIDER_CALLS):
+                    detour = try_fuel_detour(start, finish, alternative_plan, starting_fuel, calls)
+                    if detour and detour.route.coordinates != fastest.route.coordinates:
+                        options.append(detour)
     feasible = [option for option in options if option.cost is not None]
     selected = min(feasible, key=lambda plan: (plan.cost, plan.route.duration_seconds), default=None)
     summaries = [option.summary() for option in options]

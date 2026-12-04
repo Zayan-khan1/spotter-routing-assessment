@@ -22,7 +22,7 @@ class FuelPlanTests(TestCase):
         self.assertEqual(remaining, 0)
 
     def test_over_range_gap_fails(self):
-        with self.assertRaises(NoFuelPlan):
+        with self.assertRaisesRegex(NoFuelPlan, r"500\.000.*500\.001"):
             optimize(D(900), [Candidate(D("500.001"), D(2), "out of reach")], D(50))
 
     def test_exactly_500_miles_needs_no_purchase(self):
@@ -109,6 +109,43 @@ class TripAPITests(TestCase):
         self.assertEqual([stop["station_id"] for stop in data["fuel_stops"]], [2])
         self.assertEqual(outbound.call_args.kwargs["json"]["coordinates"][1], (-95.0, 35.03))
         self.assertEqual(data["provider_calls"]["total"], 2)
+
+    @override_settings(ROUTING_API_KEY="test")
+    @patch("planner.routing.requests.request")
+    def test_uses_spare_call_for_a_feasible_detour_from_shorter_route(self, outbound):
+        def provider_response(method, url, **kwargs):
+            response = self.provider_response(method, url, **kwargs)
+            payload = kwargs["json"]
+            if payload["preference"] == "shortest":
+                feature = response.json.return_value["features"][0]
+                waypoints = payload["coordinates"]
+                if len(waypoints) == 3:
+                    feature["geometry"]["coordinates"] = [[-100, 35], waypoints[1], [-93, 35.04], [-90, 35]]
+                    distance = 680
+                else:
+                    feature["geometry"]["coordinates"] = [[-100, 35], [-95, 35.04], [-90, 35]]
+                    distance = 650
+                feature["properties"]["summary"]["distance"] = distance * METRES_PER_MILE
+            return response
+
+        outbound.side_effect = provider_response
+        self.add_stations()
+        Station.objects.filter(opis_id=2).delete()
+        response = self.client.post("/api/v1/trips/plan/", {
+            "origin": "Dallas, TX", "destination": "Tulsa, OK",
+        }, content_type="application/json")
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()
+        fastest, shortest, detour = data["route_comparison"]["options"]
+        self.assertEqual((fastest["distance_miles"], shortest["distance_miles"], detour["distance_miles"]),
+                         (700.0, 650.0, 680.0))
+        self.assertFalse(shortest["fuel_feasible"])
+        self.assertIn("Available fuel reaches mile 500.0", shortest["error"])
+        self.assertTrue(detour["fuel_feasible"])
+        self.assertEqual(data["route_comparison"]["selected_preference"], "fuel_waypoint")
+        self.assertEqual(data["total_spent_usd"], "54.00")
+        self.assertEqual(data["provider_calls"]["total"], 3)
+        self.assertEqual(outbound.call_count, 3)
 
     @override_settings(ROUTING_API_KEY="test")
     @patch("planner.routing.requests.request")

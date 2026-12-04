@@ -49,9 +49,15 @@ def optimize(distance, candidates, starting_fuel):
     fuel, previous, total = starting_fuel, Decimal(0), Decimal(0)
     purchases = []
     for index, site in enumerate(stops):
-        fuel -= (site.mile - previous) / MPG
-        if fuel < 0:
-            raise NoFuelPlan(f"No reachable fuel stop before route mile {site.mile}.")
+        leg_fuel = (site.mile - previous) / MPG
+        if fuel < leg_fuel:
+            reachable_mile = previous + fuel * MPG
+            next_point = "the next mapped fuel station" if site.station is not None else "the destination"
+            raise NoFuelPlan(
+                f"Available fuel reaches mile {reachable_mile:.3f}. "
+                f"{next_point.capitalize()} is at mile {site.mile:.3f}."
+            )
+        fuel -= leg_fuel
         if site.station is None:
             break
         target = min(distance - site.mile, RANGE)

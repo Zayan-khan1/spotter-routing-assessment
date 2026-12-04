@@ -14,6 +14,7 @@
     #map { height: 55vh; min-height: 20rem; margin: 1rem 0; background: #eef5f3; }
     #status { min-height: 1.5rem; }
     .optimal-route { color: #14544e; font-size: 1.1em; }
+    .route-fuel-gap { display: block; color: #485861; }
   </style>
 </head>
 <body>
@@ -59,13 +60,20 @@
       map.fitBounds(line.getBounds(), {padding: [24, 24]});
       status.textContent = `${result.distance_miles.toFixed(1)} miles · ${minutesLabel(result.duration_minutes)} driving · $${result.total_spent_usd} spent at fuel stops`;
       comparison.replaceChildren();
-      routeOptions.hidden = result.route_comparison.options.length < 2;
-      for (const option of result.route_comparison.options) {
+      const options = result.route_comparison.options;
+      routeOptions.hidden = options.length < 2;
+      const shortestDistance = Math.min(...options.map(option => option.distance_miles));
+      const fastestDuration = Math.min(...options.map(option => option.duration_minutes));
+      for (const option of options) {
         const item = document.createElement('li');
-        const cost = option.fuel_feasible ? `$${option.total_spent_usd}` : 'No feasible fuel plan';
         const selected = option.preference === result.route_comparison.selected_preference;
-        const label = {fastest: 'Fastest', shortest: 'Shortest', fuel_waypoint: 'Fuel-stop alternative'}[option.preference];
-        const details = `${label} · ${minutesLabel(option.duration_minutes)} driving · ${cost}`;
+        const labels = {
+          fastest: option.duration_minutes === fastestDuration ? 'Fastest' : 'Time-focused route',
+          shortest: option.distance_miles === shortestDistance ? 'Shortest by distance' : 'Distance-focused route',
+          fuel_waypoint: 'Fuel-stop alternative',
+        };
+        const cost = option.fuel_feasible ? ` · $${option.total_spent_usd}` : '';
+        const details = `${labels[option.preference]} · ${option.distance_miles.toFixed(1)} mi · ${minutesLabel(option.duration_minutes)} driving${cost}`;
         if (selected) {
           const highlight = document.createElement('strong');
           highlight.className = 'optimal-route';
@@ -73,6 +81,15 @@
           item.append(highlight);
         } else {
           item.textContent = details;
+        }
+        if (!option.fuel_feasible) {
+          const reason = document.createElement('small');
+          reason.className = 'route-fuel-gap';
+          const coverage = option.candidate_station_count
+            ? 'Gap between mapped stops in the fuel-price dataset.'
+            : 'No stations from the fuel-price dataset are mapped along this route.';
+          reason.textContent = `${coverage} ${option.error}`;
+          item.append(reason);
         }
         comparison.append(item);
       }

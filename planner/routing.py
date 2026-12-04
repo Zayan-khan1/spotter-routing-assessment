@@ -14,6 +14,7 @@ from .places import find_place
 BASE_URL = "https://api.heigit.org"
 GEOCODE_PATH = "/pelias/v1/search"
 DIRECTIONS_PATH = "/openrouteservice/v2/directions/driving-car/geojson"
+MAX_PROVIDER_CALLS = 3
 
 
 class RouteProviderError(Exception):
@@ -32,7 +33,7 @@ class ProviderCalls:
 
     def reserve(self, kind):
         with self._lock:
-            if self.geocoding + self.routing >= 3:
+            if self.geocoding + self.routing >= MAX_PROVIDER_CALLS:
                 raise RouteProviderError("The routing request budget was reached.")
             if kind == "geocoding":
                 self.geocoding += 1
