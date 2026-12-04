@@ -16,13 +16,12 @@ class RoutePlan:
     remaining: Decimal | None
     error: str | None = None
 
-    def summary(self, *, within_time_limit):
+    def summary(self):
         return {
             "preference": self.route.preference,
             "distance_miles": float(self.distance),
             "duration_minutes": round(self.route.duration_seconds / 60, 1),
             "fuel_feasible": self.cost is not None,
-            "within_time_limit": within_time_limit,
             "total_spent_usd": str(self.cost) if self.cost is not None else None,
             "stop_count": len(self.purchases) if self.cost is not None else None,
             "candidate_station_count": self.candidate_count,
@@ -77,7 +76,7 @@ def promising_fuel_waypoint(plan, starting_fuel):
     return best[1] if best else None
 
 
-def compare_routes(start, finish, starting_fuel, calls, *, max_extra_minutes=None):
+def compare_routes(start, finish, starting_fuel, calls):
     fastest = price_route(routing.directions(start, finish, calls), starting_fuel)
     options = [fastest]
     if fastest.cost == 0:
@@ -102,9 +101,7 @@ def compare_routes(start, finish, starting_fuel, calls, *, max_extra_minutes=Non
             else:
                 options.append(price_route(alternative, starting_fuel))
                 comparison_status = "compared"
-    time_limit = None if max_extra_minutes is None else fastest.route.duration_seconds + 60 * max_extra_minutes
-    fits_time = [time_limit is None or option.route.duration_seconds <= time_limit for option in options]
-    feasible = [option for option, allowed in zip(options, fits_time) if allowed and option.cost is not None]
+    feasible = [option for option in options if option.cost is not None]
     selected = min(feasible, key=lambda plan: (plan.cost, plan.route.duration_seconds), default=None)
-    summaries = [option.summary(within_time_limit=allowed) for option, allowed in zip(options, fits_time)]
+    summaries = [option.summary() for option in options]
     return selected, summaries, comparison_status

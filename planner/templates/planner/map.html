@@ -21,7 +21,6 @@
     <label>Origin<input name="origin" placeholder="City, state" required maxlength="220"></label>
     <label>Destination<input name="destination" placeholder="City, state" required maxlength="220"></label>
     <label>Starting fuel (gal)<input name="starting_fuel_gallons" aria-describedby="fuel-assumption" type="number" min="0" max="50" step="any" value="50" required></label>
-    <label>Max extra drive time (min)<input name="max_extra_drive_minutes" type="number" min="0" max="1440" step="1" placeholder="Optional"></label>
     <button>Plan route</button>
   </form>
   <p id="fuel-assumption">The default starting tank is full (50 gallons). The total covers fuel purchased during the trip.</p>
@@ -65,8 +64,7 @@
         const cost = option.fuel_feasible ? `$${option.total_spent_usd}` : 'No feasible fuel plan';
         const selected = option.preference === result.route_comparison.selected_preference ? ' (selected)' : '';
         const label = {fastest: 'Fastest', shortest: 'Shortest', fuel_waypoint: 'Fuel-stop alternative'}[option.preference];
-        const excluded = option.within_time_limit ? '' : ' · Over time limit';
-        item.textContent = `${label}${selected} · ${minutesLabel(option.duration_minutes)} driving · ${cost}${excluded}`;
+        item.textContent = `${label}${selected} · ${minutesLabel(option.duration_minutes)} driving · ${cost}`;
         comparison.append(item);
       }
       result.fuel_stops.forEach((stop, index) => {
@@ -88,7 +86,6 @@
       form.elements.origin.value = savedPlan.origin;
       form.elements.destination.value = savedPlan.destination;
       form.elements.starting_fuel_gallons.value = savedPlan.starting_fuel_gallons;
-      form.elements.max_extra_drive_minutes.value = savedPlan.route_comparison.max_extra_drive_minutes ?? '';
       showPlan(savedPlan);
     }
     form.addEventListener('submit', async event => {
@@ -99,13 +96,10 @@
       layers.clearLayers();
       stops.replaceChildren();
       try {
-        const payload = Object.fromEntries(new FormData(form));
-        if (payload.max_extra_drive_minutes === '') delete payload.max_extra_drive_minutes;
-        else payload.max_extra_drive_minutes = Number(payload.max_extra_drive_minutes);
         const response = await fetch('/api/v1/trips/plan/', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify(payload),
+          body: JSON.stringify(Object.fromEntries(new FormData(form))),
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Could not plan route.');

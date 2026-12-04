@@ -92,11 +92,6 @@ class TripAPITests(TestCase):
         self.assertContains(map_response, '20.00')
         repeat = self.client.post("/api/v1/trips/plan/", payload, content_type="application/json").json()
         self.assertEqual(repeat["provider_calls"]["total"], 0)
-        capped = self.client.post("/api/v1/trips/plan/", {**payload, "max_extra_drive_minutes": 5},
-                                  content_type="application/json").json()
-        self.assertEqual(capped["route_comparison"]["selected_preference"], "fastest")
-        self.assertFalse(capped["route_comparison"]["options"][1]["within_time_limit"])
-        self.assertEqual(capped["total_spent_usd"], "60.00")
         self.assertEqual(outbound.call_count, 2)
 
     @override_settings(ROUTING_API_KEY="test")

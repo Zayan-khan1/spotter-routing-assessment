@@ -35,11 +35,6 @@ def plan_trip(request):
         starting_fuel = Decimal(str(body.get("starting_fuel_gallons", 50)))
         if not starting_fuel.is_finite() or not 0 <= starting_fuel <= 50:
             raise ValueError("Starting fuel must be between 0 and 50 gallons.")
-        max_extra_minutes = body.get("max_extra_drive_minutes")
-        if max_extra_minutes is not None and (
-            type(max_extra_minutes) is not int or not 0 <= max_extra_minutes <= 1440
-        ):
-            raise ValueError("Max extra drive minutes must be a whole number between 0 and 1440.")
         if origin.casefold() == destination.casefold():
             raise ValueError("Origin and destination must differ.")
     except (UnicodeDecodeError, json.JSONDecodeError, InvalidOperation, ValueError) as error:
@@ -48,9 +43,7 @@ def plan_trip(request):
     calls = routing.ProviderCalls()
     try:
         start, finish = routing.geocode_trip(origin, destination, calls)
-        selected, options, comparison_status = compare_routes(
-            start, finish, starting_fuel, calls, max_extra_minutes=max_extra_minutes,
-        )
+        selected, options, comparison_status = compare_routes(start, finish, starting_fuel, calls)
     except routing.LocationNotFound as error:
         return JsonResponse({"error": str(error), "provider_calls": calls.snapshot()}, status=422)
     except routing.RouteProviderError as error:
@@ -59,7 +52,6 @@ def plan_trip(request):
     comparison = {
         "status": comparison_status,
         "selected_preference": selected.route.preference if selected else None,
-        "max_extra_drive_minutes": max_extra_minutes,
         "options": options,
     }
     call_count = calls.snapshot()
@@ -71,8 +63,7 @@ def plan_trip(request):
     )
     if selected is None:
         return JsonResponse({
-            "error": "No feasible fuel plan within the drive-time limit."
-                     if any(option["fuel_feasible"] for option in options) else options[0]["error"],
+            "error": options[0]["error"],
             "distance_miles": options[0]["distance_miles"],
             "candidate_station_count": options[0]["candidate_station_count"],
             "route_comparison": comparison,
