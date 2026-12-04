@@ -12,6 +12,22 @@
     label[hidden] { display: none; }
     input, select, button { padding: .65rem; font: inherit; }
     button { background: #14544e; color: white; border: 0; border-radius: .35rem; cursor: pointer; }
+    .fuel-mode-field { display: grid; gap: .25rem; min-width: 0; }
+    .fuel-mode-heading { position: relative; display: flex; align-items: center; gap: .4rem; }
+    .fuel-help-trigger {
+      width: 1.4rem; height: 1.4rem; padding: 0; border: 1px solid #14544e;
+      border-radius: 50%; background: white; color: #14544e; font-size: .85rem; font-weight: bold;
+    }
+    .fuel-help-tooltip {
+      position: absolute; inset: 100% 0 auto; z-index: 1100;
+      margin: 0; padding: .75rem; visibility: hidden;
+      background: #142631; color: white; border-radius: .4rem;
+      box-shadow: 0 4px 12px #14263133; font-size: .875rem; line-height: 1.4;
+    }
+    .fuel-help:not(.dismissed):is(:hover, :focus-within) .fuel-help-tooltip { visibility: visible; }
+    .fuel-help-tooltip dt { font-weight: bold; }
+    .fuel-help-tooltip dd { margin: .15rem 0 .6rem; }
+    .fuel-help-tooltip dd:last-child { margin-bottom: 0; }
     #map { height: 55vh; min-height: 20rem; margin: 1rem 0; background: #eef5f3; }
     #status { min-height: 1.5rem; }
     .optimal-route { color: #14544e; font-size: 1.1em; }
@@ -23,13 +39,27 @@
   <form id="trip">
     <label>Origin<input name="origin" placeholder="City, state" required maxlength="220"></label>
     <label>Destination<input name="destination" placeholder="City, state" required maxlength="220"></label>
-    <label>Fuel cost assumption
-      <select name="fuel_cost_mode" aria-describedby="fuel-assumption">
+    <div class="fuel-mode-field">
+      <div class="fuel-mode-heading">
+        <label for="fuel-cost-mode">Starting fuel assumption</label>
+        <div class="fuel-help">
+          <button class="fuel-help-trigger" type="button" aria-label="Explain the starting fuel assumptions" aria-describedby="fuel-help-tooltip">?</button>
+          <dl class="fuel-help-tooltip" id="fuel-help-tooltip" role="tooltip">
+            <dt>Full tank · purchases only (default)</dt>
+            <dd>Start with 50 gallons and count the fuel you buy during the trip.</dd>
+            <dt>Custom starting fuel · purchases only</dt>
+            <dd>Enter how many gallons you start with. The total covers purchases during the trip.</dd>
+            <dt>Value all fuel used</dt>
+            <dd>Add the value of starting fuel you consume, using the listed price at the closest mapped station to your start. Fuel left on arrival is excluded.</dd>
+          </dl>
+        </div>
+      </div>
+      <select id="fuel-cost-mode" name="fuel_cost_mode" aria-describedby="fuel-assumption">
         <option value="full_tank">Full tank · purchases only</option>
         <option value="custom_tank">Custom starting fuel · purchases only</option>
         <option value="all_fuel_used">Value all fuel used</option>
       </select>
-    </label>
+    </div>
     <label hidden>Starting fuel (gal)<input name="starting_fuel_gallons" aria-describedby="fuel-assumption" type="number" min="0" max="50" step="any" value="50" required disabled></label>
     <button>Plan route</button>
   </form>
@@ -44,6 +74,17 @@
   </div>
   <h2>Fuel stops</h2>
   <ol id="stops"></ol>
+  <script>
+    const fuelHelp = document.querySelector('.fuel-help');
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && fuelHelp.matches(':hover, :focus-within')) {
+        fuelHelp.classList.add('dismissed');
+      }
+    });
+    for (const eventName of ['pointerenter', 'focusin']) {
+      fuelHelp.addEventListener(eventName, () => fuelHelp.classList.remove('dismissed'));
+    }
+  </script>
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <script>
     const map = L.map('map').setView([38, -96], 4);
