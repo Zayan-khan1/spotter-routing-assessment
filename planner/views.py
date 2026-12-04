@@ -1,0 +1,113 @@
+import json
+import math
+from decimal import Decimal, InvalidOperation
+from uuid import uuid4
+
+from django.core.cache import cache
+
+from django.http import JsonResponse
+from django.shortcuts import render
+from django.urls import reverse
+from django.views.decorators.http import require_GET, require_POST
+
+from . import routing
+from .geometry import METRES_PER_MILE, route_candidates
+from .optimizer import MPG, NoFuelPlan, optimize
+
+
+def _location(value):
+    if not isinstance(value, str) or not value.strip() or len(value) > 220:
+        raise ValueError("Origin and destination must be US addresses or city/state strings.")
+    return value.strip()
+
+
+@require_POST
+def plan_trip(request):
+    try:
+        if request.content_type != "application/json":
+            return JsonResponse({"error": "Expected application/json."}, status=415)
+        body = json.loads(request.body)
+        if not isinstance(body, dict):
+            raise ValueError("Expected a JSON object.")
+        origin, destination = (_location(body.get(field)) for field in ("origin", "destination"))
+        starting_fuel = Decimal(str(body.get("starting_fuel_gallons", 50)))
+        if not starting_fuel.is_finite() or not 0 <= starting_fuel <= 50:
+            raise ValueError("Starting fuel must be between 0 and 50 gallons.")
+        if origin.casefold() == destination.casefold():
+            raise ValueError("Origin and destination must differ.")
+    except (UnicodeDecodeError, json.JSONDecodeError, InvalidOperation, ValueError) as error:
+        return JsonResponse({"error": str(error)}, status=400)
+
+    try:
+        start, finish = routing.geocode_trip(origin, destination)
+        coordinates, distance_metres = routing.directions(start, finish)
+    except routing.LocationNotFound as error:
+        return JsonResponse({"error": str(error)}, status=422)
+    except routing.RouteProviderError as error:
+        return JsonResponse({"error": str(error)}, status=502)
+
+    if not math.isfinite(distance_metres):
+        return JsonResponse({"error": "The provider returned an invalid route distance."}, status=502)
+
+    distance = (Decimal(str(distance_metres)) / Decimal(str(METRES_PER_MILE))).quantize(Decimal("0.001"))
+    candidates = route_candidates(coordinates, distance)
+    try:
+        purchases, cost, remaining = optimize(distance, candidates, starting_fuel)
+    except NoFuelPlan as error:
+        return JsonResponse({
+            "error": str(error),
+            "distance_miles": float(distance),
+            "candidate_station_count": len(candidates),
+            "note": "A plan can only use stations with imported coordinates.",
+        }, status=422)
+    result = {
+        "origin": origin,
+        "destination": destination,
+        "distance_miles": float(distance),
+        "route": {"type": "LineString", "coordinates": coordinates},
+        "starting_fuel_gallons": float(starting_fuel),
+        "fuel_consumed_gallons": float(distance / MPG),
+        "ending_fuel_gallons": float(remaining),
+        "fuel_purchased_gallons": float(sum(gallons for _, gallons, _ in purchases)),
+        "total_spent_usd": str(cost),
+        "fuel_stops": [
+            {
+                "station_id": item.station.opis_id,
+                "name": item.station.name,
+                "address": item.station.address,
+                "city": item.station.city,
+                "state": item.station.state,
+                "latitude": item.station.latitude,
+                "longitude": item.station.longitude,
+                "coordinate_source": item.station.coordinate_source,
+                "route_mile": float(item.mile),
+                "off_route_miles": round(item.offset_miles, 3),
+                "gallons_to_buy": float(gallons),
+                "price_per_gallon_usd": str(item.price),
+                "cost_usd": str(amount.quantize(Decimal("0.01"))),
+            }
+            for item, gallons, amount in purchases
+        ],
+        "assumptions": {
+            "maximum_range_miles": 500,
+            "miles_per_gallon": 10,
+            "station_access_miles_included": False,
+            "starting_fuel_cost_included": False,
+        },
+    }
+    plan_id = uuid4()
+    cache.set(f"map:{plan_id}", result, 1800)
+    result["map_url"] = request.build_absolute_uri(reverse("saved-route-map", kwargs={"plan_id": plan_id}))
+    return JsonResponse(result)
+
+
+@require_GET
+def route_map(request):
+    return render(request, "planner/map.html")
+
+
+@require_GET
+def saved_route_map(request, plan_id):
+    result = cache.get(f"map:{plan_id}")
+    return render(request, "planner/map.html", {"saved_plan": result, "plan_expired": result is None},
+                  status=200 if result is not None else 404)

@@ -1,0 +1,64 @@
+# Spotter Backend Django Engineer Assessment
+
+A Django API that plans a US driving route and minimizes fuel purchased along it. The map at `/` renders the route geometry and the same fuel stops returned by the API.
+
+## Run locally
+
+Python 3.12 and Django 6.1.4. Docker Compose runs Django and PostgreSQL together. Keep the assessment price CSV locally. It is not bundled with the source.
+
+1. Create a free openrouteservice key at [HeiGIT](https://account.heigit.org/).
+2. Copy `.env.example` to `.env` and set `ROUTING_API_KEY`.
+3. Run:
+
+   ```sh
+   docker compose up --build -d
+   cp fuel-prices-for-be-assessment.csv data/
+   docker compose run --rm --no-deps -v "./data:/data" web python manage.py \
+     enrich_stations /data/fuel-prices-for-be-assessment.csv /data/chain_coordinates.csv \
+     --seed /data/demo_stations.csv
+   docker compose exec web python manage.py import_stations \
+     /data/fuel-prices-for-be-assessment.csv --coordinates /data/chain_coordinates.csv
+   ```
+
+Without Docker, install `requirements.txt` in a Python virtual environment, export `ROUTING_API_KEY`, then run `python manage.py migrate` and the same import command with local paths. SQLite is the default in this mode. Start the development server with `python manage.py runserver`.
+
+## API
+
+Send a JSON POST to `/api/v1/trips/plan/`. Import `postman_collection.json` for ready-made requests.
+
+```sh
+curl -sS http://localhost:8000/api/v1/trips/plan/ \
+  -H 'Content-Type: application/json' \
+  -d '{"origin":"Oklahoma City, OK","destination":"Indianapolis, IN","starting_fuel_gallons":50}'
+```
+
+The response contains GeoJSON, distance, gallons consumed, gallons purchased and unit price at each stop, remaining fuel, and total spent in USD. Open the returned `map_url` to display that exact result without another routing call. Map links expire after 30 minutes and are held by the running server process. Omit starting fuel to assume a full 50-gallon tank. The cost is money spent during the trip and excludes the fuel already in the tank. A route up to 500 miles can therefore have a zero purchase cost. Invalid input returns 400, an unresolved address or infeasible fuel plan returns 422, and an unavailable provider returns 502.
+
+## Routing and optimization
+
+- Cold requests resolve up to two US addresses concurrently and request a single drive route. An hour-long process cache reuses geocodes and routes. Cached endpoints with a new route need one provider call. Map tiles are separate from routing calls.
+- The import stores station identity and decimal pricing in PostgreSQL. Identical locations sharing an OPIS ID are combined using their lowest listed retail price, and IDs with contradictory locations are reported for review. The CSV is a supplied price snapshot.
+- A bounding-box query and a spatial tree narrow candidate stations to a half-mile corridor. Station locations are projected onto route segments and converted to cumulative route miles.
+- Given those fixed station positions, buy enough to reach the next strictly cheaper station if it is within range. Otherwise fill up, capped by the remaining distance. A monotonic stack finds the next cheaper stop in linear time after sorting. The optimizer enforces 500 miles at 10 MPG on the modeled route. Off-route access mileage, truck-specific road restrictions, and a minimum arrival reserve are outside that model. The response exposes the air-distance offset for each selected stop.
+
+## Station coordinate coverage
+
+The assessment CSV has no coordinates, and most addresses use interstate exits or intersections. The included `data/demo_stations.csv` contains six locations matched by Pilot/Flying J store number and city against the operator's public locator. Prices come entirely from the supplied CSV. The recommended `enrich_stations` command expands coverage by matching the supplied CSV against [All The Places](https://www.alltheplaces.xyz/). It joins four public chain directories on brand, store number, city and state, rejects ambiguous matches, and keeps the operator-verified seed records. One live run produced 1,493 matches across 44 states. The import retains unlocated records and excludes them from planning. If a route has a gap in dataset coverage, it returns an infeasible result and candidate count rather than inventing a location.
+
+If the public feeds are temporarily unavailable, the six verified seed rows are enough to demonstrate the Oklahoma City–Indianapolis corridor. Pass `--coordinates /data/demo_stations.csv` to the import command.
+
+To widen coverage, use a coordinate file with columns `opis_id,latitude,longitude,source`. For conventional street addresses, an optional command imports exact matches from the [US Census batch geocoder](https://geocoding.geo.census.gov/geocoder/Geocoding_Services_API.html/):
+
+```sh
+python manage.py census_station_coordinates fuel-prices-for-be-assessment.csv data/census.csv --state OK
+```
+
+Merge any reviewed matches with your coordinate CSV and import the combined file. Highway exit descriptions typically require matching to a reliable station directory or map feature. City centroids are unsuitable as stop locations.
+
+Locator references: [Ardmore](https://pilotcompany.com/locations/us/ok/ardmore/2450-cooper-dr), [Tulsa](https://pilotcompany.com/locations/us/ok/tulsa/121-n-129th-e-ave), [Joplin #317](https://pilotcompany.com/locations/us/mo/joplin/4500-hwy-43), [Joplin #669](https://pilotcompany.com/locations/us/mo/joplin/11570-hwy-ff), [Springfield](https://pilotcompany.com/locations/us/mo/springfield/4939-w-chestnut-expy), and [Effingham](https://pilotcompany.com/locations/us/il/effingham/1701-w-evergreen-ave).
+
+## Verification
+
+`python manage.py test` runs six tests covering fuel cost, exact-range trips, unreachable gaps, duplicate positions, input validation, and the API flow using a mocked route and database stations. No external services are needed for these tests.
+
+Live smoke tests with openrouteservice included Oklahoma City–Indianapolis, Dallas–Chicago, Atlanta–Boston, and Los Angeles–Phoenix. Cold requests used three provider calls. Repeating an identical request used zero provider calls; the map link also uses zero. The timing depends on provider latency and the size of the returned route.

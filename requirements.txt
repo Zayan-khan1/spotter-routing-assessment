@@ -1,0 +1,4 @@
+Django==6.1.4
+psycopg[binary]>=3.2,<4
+requests>=2.32,<3
+scipy>=1.13,<2

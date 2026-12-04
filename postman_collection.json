@@ -1,0 +1,48 @@
+{
+  "info": {
+    "name": "Spotter Fuel Route Planner",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8000"
+    }
+  ],
+  "item": [
+    {
+      "name": "Plan a trip with fuel stops",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/trips/plan/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"origin\": \"Oklahoma City, OK\",\n  \"destination\": \"Indianapolis, IN\"\n}"
+        }
+      }
+    },
+    {
+      "name": "Plan a trip within one tank",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/v1/trips/plan/",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"origin\": \"Oklahoma City, OK\",\n  \"destination\": \"Tulsa, OK\"\n}"
+        }
+      }
+    }
+  ]
+}
