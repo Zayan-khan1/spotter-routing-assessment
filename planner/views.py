@@ -95,7 +95,7 @@ def plan_trip(request):
     if cache_only == "preview":
         if recovery_key and (geometry := cache.get(f"preview:{recovery_key}")):
             return HttpResponse(geometry, content_type="application/json")
-        return JsonResponse({"error": "The initial route is not ready."}, status=404)
+        return HttpResponse(status=204)
     if cache_only == "1":
         if recovery_key and (saved_plan := _cached_body(recovery_key)):
             return _plan_result(request, saved_plan)

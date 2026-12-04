@@ -147,7 +147,7 @@
         if (signal.aborted) return;
         try {
           const response = await requestPlan(body, requestId, 'preview');
-          if (!response.ok) continue;
+          if (!response.ok || response.status === 204) continue;
           const route = await response.json();
           if (signal.aborted) return;
           layers.clearLayers();

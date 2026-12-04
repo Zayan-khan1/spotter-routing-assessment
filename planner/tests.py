@@ -207,11 +207,17 @@ class TripAPITests(TestCase):
     def test_preview_reads_initial_geometry_without_provider_calls(self, outbound):
         trip = {"origin": "Dallas, TX", "destination": "Tulsa, OK", "starting_fuel_gallons": 50}
         attempt = {"X-Route-Request-ID": "12345678-1234-1234-1234-123456789abc"}
+        preview_headers = {**attempt, "X-Route-Cache-Only": "preview"}
+        waiting = self.client.post("/api/v1/trips/plan/?details=1", trip, content_type="application/json",
+                                   headers=preview_headers)
+        self.assertEqual(waiting.status_code, 204)
+        self.assertEqual(waiting.content, b"")
+        outbound.assert_not_called()
 
         def provider_response(method, url, **kwargs):
             if kwargs["json"]["preference"] == "shortest":
                 preview = self.client.post("/api/v1/trips/plan/?details=1", trip, content_type="application/json",
-                                           headers={**attempt, "X-Route-Cache-Only": "preview"})
+                                           headers=preview_headers)
                 self.assertEqual(preview.status_code, 200)
                 self.assertEqual(preview.json()["type"], "LineString")
                 self.assertEqual(preview.json()["coordinates"][1], [-95, 35])
